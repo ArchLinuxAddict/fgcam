@@ -1,6 +1,6 @@
 # FG Cam
 
-[简体中文](./README.md) | [繁體中文](./README_tc.md) | [English](./README_en.md)
+[English](./README.md) | [简体中文](./README_zh.md) | [繁體中文](./README_tc.md)
 
 **FG Cam** 是一個 Xposed 虛擬攝影機模組：將指定應用程式的相機預覽與拍照替換為 `/sdcard/DCIM/Camera1` 中你選擇的影片與圖片（`virtual.mp4` 與 `1000.bmp`）。它是開源專案 [android_virtual_cam](https://github.com/w2016561536/android_virtual_cam) 的現代化延續版本，更名為 FG Cam（套件名稱 `com.fgcam`，原 `com.example.vcam` / 「VCAM」）。
 
