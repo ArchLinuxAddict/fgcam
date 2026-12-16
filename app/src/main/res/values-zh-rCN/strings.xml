@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <string name="app_name">FG Cam</string>
+    <string name="Warning">请勿用于非法用途，所有后果自负！</string>
+    <string name="media_title">替换素材</string>
+    <string name="pick_video">选择替换视频</string>
+    <string name="pick_photo">选择替换照片</string>
+    <string name="media_none">未选择</string>
+    <string name="media_missing">尚未设置</string>
+    <string name="video_status">视频：%1$s（%2$s）</string>
+    <string name="photo_status">照片：%1$s（%2$s）</string>
+    <string name="copying">正在复制…</string>
+    <string name="copy_done_video">视频已保存为 virtual.mp4</string>
+    <string name="copy_done_photo">照片已保存为 1000.bmp</string>
+    <string name="copy_failed">无法复制所选文件</string>
+    <string name="picker_unavailable">没有可用的文件选择器</string>
+    <string name="switch3">播放视频声音（no-silent.jpg）</string>
+    <string name="switch4">强制每个应用程序使用私有目录（private_dir.jpg）</string>
+    <string name="switch5">关闭提示消息（no_toast.jpg）</string>
+    <string name="permission_lack_warn">无权限</string>
+    <string name="permission_description">需要访问本地存储权限来读写 DCIM/Camera1 中的 FG Cam 文件。若拒绝，您需要手动创建文件。</string>
+    <string name="positive">确定</string>
+    <string name="negative">暂不</string>
+    <string name="config_title">配置</string>
+    <string name="config_none">需要存储权限才能使用这些选项。</string>
+    <string name="grant_access">授予存储权限</string>
+    <string name="config_hint" tools:ignore="Typos">开关通过在 /sdcard/DCIM/Camera1 中创建标记文件生效（no-silent.jpg、private_dir.jpg、no_toast.jpg）。</string>
+</resources>

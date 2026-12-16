@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <string name="app_name">FG Cam</string>
+    <string name="Warning">DO NOT USE FOR ANY ILLEGAL PURPOSE. YOU TAKE FULL RESPONSIBILITY AND CONSEQUENCE.</string>
+    <string name="media_title">Replacement media</string>
+    <string name="pick_video">Select replacement video</string>
+    <string name="pick_photo">Select replacement photo</string>
+    <string name="media_none">None selected</string>
+    <string name="media_missing">Not set yet</string>
+    <string name="video_status">Video: %1$s (%2$s)</string>
+    <string name="photo_status">Photo: %1$s (%2$s)</string>
+    <string name="copying">Copying…</string>
+    <string name="copy_done_video">Video saved as virtual.mp4</string>
+    <string name="copy_done_photo">Photo saved as 1000.bmp</string>
+    <string name="copy_failed">Could not copy the selected file</string>
+    <string name="picker_unavailable">No file picker available</string>
+    <string name="switch3">Play the video audio (no-silent.jpg)</string>
+    <string name="switch4">Force every app to use its private directory (private_dir.jpg)</string>
+    <string name="switch5">Disable toast messages (no_toast.jpg)</string>
+    <string name="permission_lack_warn">Missing permission</string>
+    <string name="permission_description">Storage access is required to read and write the FG Cam files in DCIM/Camera1. Without it you must create the files manually.</string>
+    <string name="positive">Allow</string>
+    <string name="negative">Not now</string>
+    <string name="config_title">Configuration</string>
+    <string name="config_none">Storage permission is required to use these options.</string>
+    <string name="grant_access">Grant storage access</string>
+    <string name="config_hint" tools:ignore="Typos">Switches create small marker files in /sdcard/DCIM/Camera1 (no-silent.jpg, private_dir.jpg, no_toast.jpg).</string>
+</resources>

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.FGCam" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:colorPrimary">@color/fgcam_primary</item>
+        <item name="android:colorPrimaryDark">@color/fgcam_primary_dark</item>
+        <item name="android:colorAccent">@color/fgcam_primary</item>
+        <item name="android:colorControlActivated">@color/fgcam_primary</item>
+        <item name="android:windowBackground">@color/fgcam_surface</item>
+        <item name="android:textColorPrimary">@color/fgcam_on_surface</item>
+        <item name="android:textColorSecondary">@color/fgcam_on_surface</item>
+        <item name="android:statusBarColor">@color/fgcam_surface</item>
+        <item name="android:navigationBarColor">@color/fgcam_surface</item>
+    </style>
+</resources>

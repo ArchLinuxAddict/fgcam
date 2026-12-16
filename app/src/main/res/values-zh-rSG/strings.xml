@@ -1,0 +1,27 @@
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <string name="app_name">FG Cam</string>
+    <string name="Warning">請勿用於非法用途，所有後果自負！</string>
+    <string name="switch3">播放影片聲音</string>
+    <string name="switch4">強制每個應用程序使用私有目錄（無論許可權如何）</string>
+    <string name="switch5">關閉提示消息</string>
+    <string name="permission_lack_warn">無許可權</string>
+    <string name="permission_description">訪問本地目錄的許可權用於設定設定檔，如果拒絕，您需要手動設定設定檔。</string>
+    <string name="positive">確定</string>
+    <string name="negative">拒絕</string>
+    <string name="config_title">配置</string>
+    <string name="config_none">需要儲存權限才能使用這些選項。</string>
+    <string name="grant_access">授予儲存權限</string>
+    <string name="config_hint" tools:ignore="Typos">开关通过在 /sdcard/DCIM/Camera1 中创建标记文件生效（disable.jpg、force_show.jpg、no-silent.jpg、private_dir.jpg、no_toast.jpg）。</string>
+    <string name="media_title">替換素材</string>
+    <string name="pick_video">選擇替換影片</string>
+    <string name="pick_photo">選擇替換照片</string>
+    <string name="media_none">未選擇</string>
+    <string name="media_missing">尚未設定</string>
+    <string name="video_status">影片：%1$s（%2$s）</string>
+    <string name="photo_status">照片：%1$s（%2$s）</string>
+    <string name="copying">正在複製…</string>
+    <string name="copy_done_video">影片已儲存為 virtual.mp4</string>
+    <string name="copy_done_photo">照片已儲存為 1000.bmp</string>
+    <string name="copy_failed">無法複製所選檔案</string>
+    <string name="picker_unavailable">沒有可用的檔案選擇器</string>
+</resources>
