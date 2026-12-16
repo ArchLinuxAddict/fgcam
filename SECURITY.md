@@ -23,7 +23,13 @@ camera APIs. Relevant in-scope security properties are:
 - **No backup/transfer of app data**: excluded via `data_extraction_rules.xml` and `backup_rules.xml`.
 - **Read-only content provider** (`com.fgcam.files`): serves only plain file names inside
   `/sdcard/DCIM/Camera1`, read-only, only while the FG Cam app itself holds storage permission,
-  and rejects path separators, `.`/`..`, null bytes and overlong names.
+  and rejects path separators, `.`/`..`, null bytes and overlong names. URI access to the
+  selected files is granted explicitly (`grantUriPermission`) to the app the user chooses in
+  "Copy media to another app's private folder".
+- **Media push receiver**: the module registers an exported broadcast receiver for
+  `com.fgcam.action.PUSH_MEDIA` inside the hooked app; it only copies content URIs that the
+  receiving app has already been granted read access to into that app's own private
+  `Android/data/<pkg>/files/Camera1/` directory.
 - **Release hardening**: R8 minification + resource shrinking with explicit keep rules for the
   Xposed entry point, the provider and `VideoToFrames`.
 

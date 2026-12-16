@@ -4,7 +4,10 @@ import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.AndroidAppHelper;
 import android.app.Application;
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -38,6 +41,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Locale;
 import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Set;
@@ -110,6 +114,10 @@ public class HookMain implements IXposedHookLoadPackage {
     private static final Uri PROVIDER_URI = Uri.parse("content://" + PROVIDER_AUTHORITY);
     private static final String TAG = "【FG CAM】";
     private static final String MODULE_PACKAGE = "com.fgcam";
+    private static final String EXTRA_PUSH = "com.fgcam.push";
+    private static final String EXTRA_PUSH_VIDEO = "com.fgcam.push.video";
+    private static final String EXTRA_PUSH_PHOTO = "com.fgcam.push.photo";
+    private static final String ACTION_PUSH = "com.fgcam.action.PUSH_MEDIA";
     private static final long CONFIG_CACHE_MS = 500L;
 
     private String currentPackageName = "";
@@ -119,6 +127,8 @@ public class HookMain implements IXposedHookLoadPackage {
     private boolean forcePrivateMode = false;
     private String lastToastMessage;
     private long lastToastTime;
+    private boolean pushReceiverRegistered = false;
+    private final Set<String> shownToasts = ConcurrentHashMap.newKeySet();
 
     private final Set<Class<?>> hookedStateCallbackClasses = Collections.newSetFromMap(new ConcurrentHashMap<Class<?>, Boolean>());
     private final Set<Class<?>> hookedSessionCallbackClasses = Collections.newSetFromMap(new ConcurrentHashMap<Class<?>, Boolean>());
@@ -307,6 +317,12 @@ public class HookMain implements IXposedHookLoadPackage {
     }
 
     private boolean hasConfig(String name) {
+        if (!contextInitialized) {
+            Context ctx = getAppContext();
+            if (ctx != null) {
+                initContextIfNeeded(ctx, currentPackageName);
+            }
+        }
         long now = SystemClock.elapsedRealtime();
         CachedBool cached = fileCache.get(name);
         if (cached != null && cached.isValid(now)) {
@@ -314,14 +330,12 @@ public class HookMain implements IXposedHookLoadPackage {
         }
         boolean result = false;
         try {
-            if (videoPath != null && new File(videoPath, name).exists()) {
+            boolean localReadable = videoPath != null
+                    && new File(videoPath, name).exists()
+                    && (isPrivateDirMode() || targetCanReadPublic);
+            if (localReadable) {
                 result = true;
-            } else if (videoPath == null || !videoPath.equals(publicCamera1Dir())) {
-                if (publicFile(name).exists()) {
-                    result = true;
-                }
-            }
-            if (!result && useProvider) {
+            } else if (useProvider && !forcePrivateMode) {
                 result = providerHasFile(name);
             }
         } catch (Throwable t) {
@@ -335,7 +349,65 @@ public class HookMain implements IXposedHookLoadPackage {
         if (hasConfig("no_toast.jpg")) {
             return;
         }
+        if (message != null && !shownToasts.add(message)) {
+            // Show each informational toast once per app process instead of spamming it.
+            return;
+        }
         showToastNow(message);
+    }
+
+    private static boolean isChineseLocale() {
+        try {
+            return "zh".equals(Locale.getDefault().getLanguage());
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static String msgMissingVideo(String path) {
+        return isChineseLocale()
+                ? "FG Cam：未找到替换视频 virtual.mp4\n请将其放入：\n" + path
+                : "FG Cam: virtual.mp4 not found\nPut the video in:\n" + path;
+    }
+
+    private static String msgRedirected(String path) {
+        return isChineseLocale()
+                ? "FG Cam：无法读取 DCIM/Camera1，已切换到应用私有目录：\n" + path
+                : "FG Cam: cannot read DCIM/Camera1\nUsing app-private folder:\n" + path;
+    }
+
+    private static String msgRecording(String appName) {
+        return isChineseLocale()
+                ? "FG Cam：应用 " + appName + " 触发了录像，目前无法拦截"
+                : "FG Cam: " + appName + " started video recording; recording is not intercepted";
+    }
+
+    private static String msgPhoto(int width, int height, String format) {
+        return isChineseLocale()
+                ? "FG Cam：发现拍照 " + width + "x" + height + " (" + format + ")\n请让 1000.bmp 分辨率与之一致"
+                : "FG Cam: photo " + width + "x" + height + " (" + format + ")\nMatch 1000.bmp to this resolution";
+    }
+
+    private static String msgPreview(int width, int height) {
+        return isChineseLocale()
+                ? "FG Cam：发现预览 " + width + "x" + height + "\n视频分辨率需与其一致"
+                : "FG Cam: preview " + width + "x" + height + "\nMatch virtual.mp4 to this resolution";
+    }
+
+    private static String msgMediaReceived() {
+        return isChineseLocale()
+                ? "FG Cam：已接收素材并保存到应用私有目录"
+                : "FG Cam: media copied into the app's private folder";
+    }
+
+    private static String msgRenderer(int width, int height) {
+        return isChineseLocale()
+                ? "FG Cam：应用创建了渲染器 " + width + "x" + height + "\n视频宽高比需与其匹配"
+                : "FG Cam: ImageReader " + width + "x" + height + "\nVideo aspect ratio should match";
+    }
+
+    private boolean isPrivateDirMode() {
+        return videoPath != null && !videoPath.equals(publicCamera1Dir());
     }
 
     private void showToastNow(String message) {
@@ -378,6 +450,7 @@ public class HookMain implements IXposedHookLoadPackage {
         }
         appContext = appCtx;
         contextInitialized = true;
+        registerPushReceiver(appCtx);
         fileCache.clear();
 
         boolean canReadPublic = canTargetReadPublicStorage(appCtx)
@@ -385,6 +458,8 @@ public class HookMain implements IXposedHookLoadPackage {
         targetCanReadPublic = canReadPublic;
         useProvider = !canReadPublic && providerCanAccess();
         forcePrivateMode = hasConfig("private_dir.jpg");
+        XposedBridge.log(TAG + " init pkg=" + packageName + " canReadPublic=" + canReadPublic
+                + " useProvider=" + useProvider + " forcePrivate=" + forcePrivateMode);
 
         if (forcePrivateMode || (!canReadPublic && !useProvider)) {
             File ext = appCtx.getExternalFilesDir(null);
@@ -398,7 +473,7 @@ public class HookMain implements IXposedHookLoadPackage {
                 File shownFile = new File(privateDir, "has_shown");
                 boolean forceShow = hasConfig("force_show.jpg");
                 if (!packageName.equals(MODULE_PACKAGE) && (!shownFile.exists() || forceShow)) {
-                    showToastNow(packageName + " 无法读取 DCIM/Camera1，已切换到私有目录\n" + videoPath);
+                    showToastNow(msgRedirected(videoPath));
                     try (FileOutputStream fos = new FileOutputStream(shownFile)) {
                         fos.write("shown".getBytes());
                         fos.flush();
@@ -424,19 +499,10 @@ public class HookMain implements IXposedHookLoadPackage {
             return null;
         }
         File local = new File(videoPath, "virtual.mp4");
-        if (local.exists()) {
+        if (local.exists() && (isPrivateDirMode() || targetCanReadPublic)) {
             return new VideoSource(local.getAbsolutePath(), null);
         }
-        if (!forcePrivateMode && !videoPath.equals(publicCamera1Dir())) {
-            File pub = publicFile("virtual.mp4");
-            if (pub.exists()) {
-                return new VideoSource(pub.getAbsolutePath(), null);
-            }
-        }
-        if (useProvider && !forcePrivateMode) {
-            return new VideoSource(null, Uri.parse(PROVIDER_URI + "/virtual.mp4"));
-        }
-        if (!targetCanReadPublic && providerHasFile("virtual.mp4")) {
+        if (useProvider && !forcePrivateMode && providerHasFile("virtual.mp4")) {
             return new VideoSource(null, Uri.parse(PROVIDER_URI + "/virtual.mp4"));
         }
         return null;
@@ -490,7 +556,7 @@ public class HookMain implements IXposedHookLoadPackage {
                     return;
                 }
                 if (!hasConfig("virtual.mp4")) {
-                    showToastIfAllowed("不存在替换视频\n" + lpparam.packageName + "当前路径：" + videoPath);
+                    showToastIfAllowed(msgMissingVideo(videoPath));
                     return;
                 }
                 if (param.args[0] == null) {
@@ -613,9 +679,54 @@ public class HookMain implements IXposedHookLoadPackage {
                     }
                 } catch (Throwable ignored) {
                 }
-                showToastIfAllowed("应用：" + appName + "触发了录像，但目前无法拦截");
+                showToastIfAllowed(msgRecording(appName));
             }
         });
+
+        tryHook("android.app.Instrumentation", lpparam.classLoader, "callActivityOnCreate",
+                android.app.Activity.class, Bundle.class, new XC_MethodHook() {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        if (param.args[0] instanceof android.app.Activity) {
+                            handlePushIntent((android.app.Activity) param.args[0]);
+                        }
+                    }
+                });
+
+        tryHook("android.app.Instrumentation", lpparam.classLoader, "callActivityOnNewIntent",
+                android.app.Activity.class, android.content.Intent.class, new XC_MethodHook() {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        if (param.args[0] instanceof android.app.Activity) {
+                            handlePushIntent((android.app.Activity) param.args[0]);
+                        }
+                    }
+                });
+
+        try {
+            Class<?> componentCallerClass = Class.forName("android.app.ComponentCaller");
+            tryHook("android.app.Instrumentation", lpparam.classLoader, "callActivityOnNewIntent",
+                    android.app.Activity.class, android.content.Intent.class, componentCallerClass, new XC_MethodHook() {
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) {
+                            if (param.args[0] instanceof android.app.Activity) {
+                                handlePushIntent((android.app.Activity) param.args[0]);
+                            }
+                        }
+                    });
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + " [hook-skip] ComponentCaller: " + t);
+        }
+
+        tryHook("android.app.Instrumentation", lpparam.classLoader, "callActivityOnCreate",
+                android.app.Activity.class, Bundle.class, android.os.PersistableBundle.class, new XC_MethodHook() {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        if (param.args[0] instanceof android.app.Activity) {
+                            handlePushIntent((android.app.Activity) param.args[0]);
+                        }
+                    }
+                });
 
         tryHook("android.app.Application", lpparam.classLoader, "attach", Context.class, new XC_MethodHook() {
             @Override
@@ -642,12 +753,12 @@ public class HookMain implements IXposedHookLoadPackage {
                     return;
                 }
                 if (!hasConfig("virtual.mp4")) {
-                    showToastIfAllowed("不存在替换视频\n" + lpparam.packageName + "当前路径：" + videoPath);
+                    showToastIfAllowed(msgMissingVideo(videoPath));
                     return;
                 }
                 VideoSource source = resolveVideoSource();
                 if (source == null) {
-                    showToastIfAllowed("不存在替换视频\n" + lpparam.packageName + "当前路径：" + videoPath);
+                    showToastIfAllowed(msgMissingVideo(videoPath));
                     return;
                 }
                 audioPlaying = false;
@@ -728,7 +839,7 @@ public class HookMain implements IXposedHookLoadPackage {
                     return;
                 }
                 if (!hasConfig("virtual.mp4")) {
-                    showToastIfAllowed("不存在替换视频\n" + lpparam.packageName + "当前路径：" + videoPath);
+                    showToastIfAllowed(msgMissingVideo(videoPath));
                     return;
                 }
                 if (param.args[0] == null) {
@@ -770,7 +881,7 @@ public class HookMain implements IXposedHookLoadPackage {
                     return;
                 }
                 if (!hasConfig("virtual.mp4")) {
-                    showToastIfAllowed("不存在替换视频\n" + lpparam.packageName + "当前路径：" + videoPath);
+                    showToastIfAllowed(msgMissingVideo(videoPath));
                     return;
                 }
                 Surface target = (Surface) param.args[0];
@@ -810,7 +921,7 @@ public class HookMain implements IXposedHookLoadPackage {
                     return;
                 }
                 if (!hasConfig("virtual.mp4")) {
-                    showToastIfAllowed("不存在替换视频\n" + lpparam.packageName + "当前路径：" + videoPath);
+                    showToastIfAllowed(msgMissingVideo(videoPath));
                     return;
                 }
                 Surface rm_surf = (Surface) param.args[0];
@@ -840,7 +951,7 @@ public class HookMain implements IXposedHookLoadPackage {
                     return;
                 }
                 if (!hasConfig("virtual.mp4")) {
-                    showToastIfAllowed("不存在替换视频\n" + lpparam.packageName + "当前路径：" + videoPath);
+                    showToastIfAllowed(msgMissingVideo(videoPath));
                     return;
                 }
                 if (param.thisObject.equals(c2RequestBuilder)) {
@@ -876,7 +987,7 @@ public class HookMain implements IXposedHookLoadPackage {
             readerRequestedWidth = width;
             readerRequestedHeight = height;
             imageReaderFormat = format;
-            showToastIfAllowed("应用创建了渲染器：\n宽：" + width + "\n高：" + height + "\n一般只需要宽高比与视频相同");
+            showToastIfAllowed(msgRenderer(width, height));
         }
 
         @Override
@@ -894,6 +1005,116 @@ public class HookMain implements IXposedHookLoadPackage {
         }
     }
 
+    @SuppressLint("UnspecifiedRegisterReceiverFlag")
+    private void registerPushReceiver(Context ctx) {
+        if (pushReceiverRegistered) {
+            return;
+        }
+        try {
+            BroadcastReceiver receiver = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent intent) {
+                    if (intent != null) {
+                        processPushIntent(context, intent);
+                    }
+                }
+            };
+            IntentFilter filter = new IntentFilter(ACTION_PUSH);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                ctx.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED);
+            } else {
+                ctx.registerReceiver(receiver, filter);
+            }
+            pushReceiverRegistered = true;
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + " [push-receiver] " + t);
+        }
+    }
+
+    private void handlePushIntent(android.app.Activity activity) {
+        if (activity == null) {
+            return;
+        }
+        try {
+            Intent intent = activity.getIntent();
+            if (intent == null || !intent.getBooleanExtra(EXTRA_PUSH, false)) {
+                return;
+            }
+            intent.removeExtra(EXTRA_PUSH);
+            Context ctx = activity.getApplicationContext();
+            if (ctx == null) {
+                ctx = activity;
+            }
+            processPushIntent(ctx, intent);
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + " [push] " + t);
+        }
+    }
+
+    private void processPushIntent(Context ctx, Intent intent) {
+        try {
+            if (ctx == null || intent == null || !intent.getBooleanExtra(EXTRA_PUSH, false)) {
+                return;
+            }
+            initContextIfNeeded(ctx, currentPackageName);
+            File ext = ctx.getExternalFilesDir(null);
+            if (ext == null) {
+                return;
+            }
+            File cameraDir = new File(ext, "Camera1");
+            if (!cameraDir.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                cameraDir.mkdirs();
+            }
+            boolean any = false;
+            any |= copyUriToFile(ctx, intent.getStringExtra(EXTRA_PUSH_VIDEO), new File(cameraDir, "virtual.mp4"));
+            any |= copyUriToFile(ctx, intent.getStringExtra(EXTRA_PUSH_PHOTO), new File(cameraDir, "1000.bmp"));
+            if (any) {
+                XposedBridge.log(TAG + " received media from FG Cam: " + cameraDir);
+                fileCache.clear();
+                shownToasts.remove(msgMediaReceived());
+                showToastIfAllowed(msgMediaReceived());
+            }
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + " [push] " + t);
+        }
+    }
+
+    private boolean copyUriToFile(Context ctx, String uriString, File target) {
+        if (uriString == null || uriString.isEmpty()) {
+            return false;
+        }
+        File tmp = new File(target.getParentFile(), target.getName() + ".tmp");
+        try (InputStream in = ctx.getContentResolver().openInputStream(Uri.parse(uriString));
+             FileOutputStream out = new FileOutputStream(tmp, false)) {
+            if (in == null) {
+                return false;
+            }
+            byte[] buffer = new byte[64 * 1024];
+            int read;
+            while ((read = in.read(buffer)) != -1) {
+                out.write(buffer, 0, read);
+            }
+            out.flush();
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + " [push-copy] " + t);
+            //noinspection ResultOfMethodCallIgnored
+            tmp.delete();
+            return false;
+        }
+        if (target.exists() && !target.delete()) {
+            //noinspection ResultOfMethodCallIgnored
+            tmp.delete();
+            return false;
+        }
+        if (!tmp.renameTo(target)) {
+            //noinspection ResultOfMethodCallIgnored
+            tmp.delete();
+            return false;
+        }
+        return true;
+    }
+
     private void handleOpenCamera(XC_MethodHook.MethodHookParam param, int callbackIndex, XC_LoadPackage.LoadPackageParam lpparam) {
         if (callbackIndex >= param.args.length || !(param.args[callbackIndex] instanceof CameraDevice.StateCallback)) {
             return;
@@ -907,7 +1128,7 @@ public class HookMain implements IXposedHookLoadPackage {
             return;
         }
         if (!hasConfig("virtual.mp4")) {
-            showToastIfAllowed("不存在替换视频\n" + lpparam.packageName + "当前路径：" + videoPath);
+            showToastIfAllowed(msgMissingVideo(videoPath));
             return;
         }
         Class<?> callbackClass = callbackObj.getClass();
@@ -1060,7 +1281,7 @@ public class HookMain implements IXposedHookLoadPackage {
                     return;
                 }
                 if (!hasConfig("virtual.mp4")) {
-                    showToastIfAllowed("不存在替换视频\n" + currentPackageName + "当前路径：" + videoPath);
+                    showToastIfAllowed(msgMissingVideo(videoPath));
                     return;
                 }
                 if (param.args[0] != null) {
@@ -1223,7 +1444,7 @@ public class HookMain implements IXposedHookLoadPackage {
                         }
                     }
                     XposedBridge.log(TAG + " JPEG拍照回调初始化：宽：" + photoWidth + "高：" + photoHeight);
-                    showToastIfAllowed("发现拍照\n宽：" + photoWidth + "\n高：" + photoHeight + "\n格式：JPEG");
+                    showToastIfAllowed(msgPhoto(photoWidth, photoHeight, "JPEG"));
                     if (hasConfig("disable.jpg")) {
                         return;
                     }
@@ -1265,7 +1486,7 @@ public class HookMain implements IXposedHookLoadPackage {
                         }
                     }
                     XposedBridge.log(TAG + " YUV拍照回调初始化：宽：" + photoWidth + "高：" + photoHeight);
-                    showToastIfAllowed("发现拍照\n宽：" + photoWidth + "\n高：" + photoHeight + "\n格式：YUV_420_888");
+                    showToastIfAllowed(msgPhoto(photoWidth, photoHeight, "YUV_420_888"));
                     if (hasConfig("disable.jpg")) {
                         return;
                     }
@@ -1291,7 +1512,7 @@ public class HookMain implements IXposedHookLoadPackage {
             return;
         }
         if (!hasConfig("disable.jpg") && !hasConfig("virtual.mp4")) {
-            showToastIfAllowed("不存在替换视频\n" + lpparam.packageName + "当前路径：" + videoPath);
+            showToastIfAllowed(msgMissingVideo(videoPath));
         }
         Class<?> preview_cb_class = param.args[0].getClass();
         if (!hookedPreviewCallbackClasses.add(preview_cb_class)) {
@@ -1325,7 +1546,7 @@ public class HookMain implements IXposedHookLoadPackage {
                     }
                     int frame_Rate = parameters != null ? parameters.getPreviewFrameRate() : 0;
                     XposedBridge.log(TAG + " 帧预览回调初始化：宽：" + previewWidth + " 高：" + previewHeight + " 帧率：" + frame_Rate);
-                    showToastIfAllowed("发现预览\n宽：" + previewWidth + "\n高：" + previewHeight + "\n需要视频分辨率与其完全相同");
+                    showToastIfAllowed(msgPreview(previewWidth, previewHeight));
                     if (hasConfig("disable.jpg") || !hasConfig("virtual.mp4")) {
                         return;
                     }
@@ -1402,28 +1623,24 @@ public class HookMain implements IXposedHookLoadPackage {
     private Bitmap getBMP(String name) {
         try {
             File local = new File(videoPath, name);
-            if (local.exists()) {
-                return BitmapFactory.decodeFile(local.getAbsolutePath());
-            }
-            if (videoPath == null || !videoPath.equals(publicCamera1Dir())) {
-                File pub = publicFile(name);
-                if (pub.exists()) {
-                    return BitmapFactory.decodeFile(pub.getAbsolutePath());
+            if (local.exists() && (isPrivateDirMode() || targetCanReadPublic)) {
+                Bitmap bitmap = BitmapFactory.decodeFile(local.getAbsolutePath());
+                if (bitmap != null) {
+                    return bitmap;
                 }
             }
-            if (useProvider) {
+            if (useProvider && !forcePrivateMode) {
                 Context ctx = getAppContext();
                 if (ctx != null) {
                     try (InputStream in = ctx.getContentResolver().openInputStream(Uri.parse(PROVIDER_URI + "/" + name))) {
                         if (in != null) {
-                            return BitmapFactory.decodeStream(in);
+                            Bitmap bitmap = BitmapFactory.decodeStream(in);
+                            if (bitmap != null) {
+                                return bitmap;
+                            }
                         }
                     }
                 }
-            }
-            File pub = publicFile(name);
-            if (pub.exists()) {
-                return BitmapFactory.decodeFile(pub.getAbsolutePath());
             }
         } catch (Throwable t) {
             XposedBridge.log(TAG + " [bitmap] " + t);

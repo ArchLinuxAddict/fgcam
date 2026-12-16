@@ -52,7 +52,13 @@ java -jar lspatch.jar -m app/build/outputs/apk/release/app-release-unsigned.apk 
 
 安装打补丁后的目标应用，先打开一次 FG Cam 授予存储权限并选择媒体，然后打开目标应用的相机。
 
-> 注意：LSPatch 的框架只运行在被打补丁的应用内。由于 Android 11+ 的包可见性限制，目标应用通常无法访问模块的 ContentProvider，模块会自动回退到目标应用的私有目录：`/sdcard/Android/data/<目标包名>/files/Camera1/`。在该目录放置 `virtual.mp4` / `1000.bmp`，或先用 FG Cam 的媒体选择器选好文件再复制过去即可。这是正常行为。
+> 注意：LSPatch 的框架只运行在被打补丁的应用内，而 Android 11+ 限制应用在没有存储权限时读取 `DCIM/Camera1`。模块会自动重定向到目标应用的私有目录：`/sdcard/Android/data/<目标包名>/files/Camera1/`。FG Cam 可以帮你自动把素材放进去：
+>
+> 1. 打开 FG Cam，选择替换视频和照片（会保存到 `DCIM/Camera1`）。
+> 2. 点击**复制素材到其他应用的私有目录**，滚动列表并选择打补丁后的应用。
+> 3. FG Cam 通过只读 ContentProvider 授予所选应用读取 `virtual.mp4` 和 `1000.bmp` 的权限并打开该应用；应用内的 FG Cam 模块会把素材复制到它自己的私有 `Camera1` 目录并弹出提示。
+>
+> 也可以手动用 adb 复制：`adb push virtual.mp4 /sdcard/Android/data/<目标包名>/files/Camera1/`。
 
 ## 选择替换素材
 
@@ -63,7 +69,9 @@ FG Cam 配置界面有两个按钮：
 
 复制采用临时文件 + 重命名的原子方式，拒绝空文件，在后台线程执行，并显示当前文件名与大小。
 
-模块会通过 Toast 与 Xposed 日志报告目标应用请求的分辨率，分辨率匹配方法见 FAQ。
+模块会通过 Toast 与 Xposed 日志报告目标应用请求的分辨率，分辨率匹配方法见 FAQ。Toast 会跟随系统语言（默认英文，系统为中文时显示中文），每条信息类 Toast 在每个应用进程内只显示一次，不会刷屏。可使用 `no_toast.jpg` 关闭 Toast。
+
+对于用 LSPatch 打补丁的应用（无 Root / Xposed 管理器），请使用上面介绍的**复制素材到其他应用的私有目录**功能，把所选素材推送到目标应用的私有 `Camera1` 目录。
 
 ## 手动配置
 

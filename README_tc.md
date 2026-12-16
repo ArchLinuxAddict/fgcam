@@ -52,7 +52,13 @@ java -jar lspatch.jar -m app/build/outputs/apk/release/app-release-unsigned.apk 
 
 安裝打補丁後的目標應用程式，先開啟一次 FG Cam 授予儲存權限並選擇媒體，然後開啟目標應用程式的相機。
 
-> 注意：LSPatch 的框架只執行在被打補丁的應用程式內。由於 Android 11+ 的套件可見性限制，目標應用程式通常無法存取模組的 ContentProvider，模組會自動回退到目標應用程式的私有目錄：`/sdcard/Android/data/<目標套件名稱>/files/Camera1/`。在該目錄放置 `virtual.mp4` / `1000.bmp`，或先用 FG Cam 的媒體選擇器選好檔案再複製過去即可。這是正常行為。
+> 注意：LSPatch 的框架只執行在被打補丁的應用程式內，而 Android 11+ 限制應用程式在沒有儲存權限時讀取 `DCIM/Camera1`。模組會自動重定向到目標應用程式的私有目錄：`/sdcard/Android/data/<目標套件名稱>/files/Camera1/`。FG Cam 可以幫你自動把素材放進去：
+>
+> 1. 開啟 FG Cam，選擇替換影片與照片（會儲存到 `DCIM/Camera1`）。
+> 2. 點擊**複製素材到其他應用程式的私有目錄**，捲動清單並選擇打補丁後的應用程式。
+> 3. FG Cam 透過唯讀 ContentProvider 授予所選應用程式讀取 `virtual.mp4` 與 `1000.bmp` 的權限並開啟該應用程式；應用程式內的 FG Cam 模組會把素材複製到它自己的私有 `Camera1` 目錄並顯示提示。
+>
+> 也可以手動用 adb 複製：`adb push virtual.mp4 /sdcard/Android/data/<目標套件名稱>/files/Camera1/`。
 
 ## 選擇替換素材
 
@@ -62,6 +68,8 @@ FG Cam 設定介面有兩個按鈕：
 - **選擇替換照片** — 選擇圖片，複製為 `/sdcard/DCIM/Camera1/1000.bmp`（任意圖片格式均可，模組使用 `BitmapFactory` 解碼）。
 
 複製採用暫存檔 + 重新命名的原子方式，拒絕空檔案，在背景執行緒執行，並顯示目前檔案名稱與大小。
+
+Toast 會跟隨系統語言（預設英文，系統為中文時顯示中文），每條資訊類 Toast 在每個應用程式處理程序內只顯示一次，不會洗版。可使用 `no_toast.jpg` 關閉 Toast。對於用 LSPatch 打補丁的應用程式，請使用**複製素材到其他應用程式的私有目錄**功能推送素材。
 
 ## 手動設定
 

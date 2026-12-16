@@ -25,4 +25,10 @@
     <string name="config_none">Storage permission is required to use these options.</string>
     <string name="grant_access">Grant storage access</string>
     <string name="config_hint" tools:ignore="Typos">Switches create small marker files in /sdcard/DCIM/Camera1 (no-silent.jpg, private_dir.jpg, no_toast.jpg).</string>
+    <string name="copy_to_app">Copy media to another app\'s private folder</string>
+    <string name="copy_to_app_title">Choose an app</string>
+    <string name="copy_to_app_none">Select a video or photo first</string>
+    <string name="copy_to_app_done">Opening %1$s and copying the media</string>
+    <string name="copy_to_app_failed">Could not open %1$s</string>
+    <string name="copy_to_app_no_apps">No launchable apps found</string>
 </resources>

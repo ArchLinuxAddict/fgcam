@@ -24,4 +24,10 @@
     <string name="copy_done_photo">照片已儲存為 1000.bmp</string>
     <string name="copy_failed">無法複製所選檔案</string>
     <string name="picker_unavailable">沒有可用的檔案選擇器</string>
+    <string name="copy_to_app">複製素材到其他應用程式的私有目錄</string>
+    <string name="copy_to_app_title">選擇應用程式</string>
+    <string name="copy_to_app_none">請先選擇影片或照片</string>
+    <string name="copy_to_app_done">正在開啟 %1$s 並複製素材</string>
+    <string name="copy_to_app_failed">無法開啟 %1$s</string>
+    <string name="copy_to_app_no_apps">找不到可啟動的應用程式</string>
 </resources>

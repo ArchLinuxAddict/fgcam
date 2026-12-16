@@ -6,6 +6,7 @@ import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.database.Cursor;
 import android.graphics.Insets;
 import android.net.Uri;
@@ -29,6 +30,10 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -56,6 +61,7 @@ public class MainActivity extends Activity {
     private Button grantAccessButton;
     private Button pickVideoButton;
     private Button pickPhotoButton;
+    private Button copyToAppButton;
     private TextView videoStatusView;
     private TextView photoStatusView;
     private boolean permissionDialogShown = false;
@@ -87,6 +93,7 @@ public class MainActivity extends Activity {
         grantAccessButton = findViewById(R.id.grant_access);
         pickVideoButton = findViewById(R.id.pick_video);
         pickPhotoButton = findViewById(R.id.pick_photo);
+        copyToAppButton = findViewById(R.id.copy_to_app);
         videoStatusView = findViewById(R.id.video_status);
         photoStatusView = findViewById(R.id.photo_status);
 
@@ -95,6 +102,7 @@ public class MainActivity extends Activity {
         grantAccessButton.setOnClickListener(v -> requestPermission());
         pickVideoButton.setOnClickListener(v -> pickMedia(REQUEST_PICK_VIDEO, "video/*"));
         pickPhotoButton.setOnClickListener(v -> pickMedia(REQUEST_PICK_PHOTO, "image/*"));
+        copyToAppButton.setOnClickListener(v -> pickTargetApp());
 
         bindSwitch(playSoundSwitch, "no-silent.jpg");
         bindSwitch(forcePrivateDirSwitch, "private_dir.jpg");
@@ -141,6 +149,101 @@ public class MainActivity extends Activity {
             onMediaPicked(data.getData(), VIDEO_NAME, R.string.copy_done_video);
         } else if (requestCode == REQUEST_PICK_PHOTO) {
             onMediaPicked(data.getData(), PHOTO_NAME, R.string.copy_done_photo);
+        }
+    }
+
+    private void pickTargetApp() {
+        if (busy) {
+            return;
+        }
+        if (!hasPermission()) {
+            requestPermission();
+            syncStateWithFiles();
+            return;
+        }
+        File video = controlFile(VIDEO_NAME);
+        File photo = controlFile(PHOTO_NAME);
+        if (!video.isFile() && !photo.isFile()) {
+            Toast.makeText(this, R.string.copy_to_app_none, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Intent launcher = new Intent(Intent.ACTION_MAIN, null);
+        launcher.addCategory(Intent.CATEGORY_LAUNCHER);
+        List<ResolveInfo> resolveInfos = getPackageManager().queryIntentActivities(launcher, 0);
+        Map<String, String> appsByLabel = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        for (ResolveInfo info : resolveInfos) {
+            if (info.activityInfo == null) {
+                continue;
+            }
+            String pkg = info.activityInfo.packageName;
+            if (pkg == null || pkg.equals(getPackageName()) || appsByLabel.containsValue(pkg)) {
+                continue;
+            }
+            CharSequence label = info.loadLabel(getPackageManager());
+            appsByLabel.put(label != null ? label.toString() : pkg, pkg);
+        }
+        if (appsByLabel.isEmpty()) {
+            Toast.makeText(this, R.string.copy_to_app_no_apps, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final List<String> labels = new ArrayList<>(appsByLabel.keySet());
+        final List<String> packages = new ArrayList<>(appsByLabel.values());
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.copy_to_app_title)
+                .setItems(labels.toArray(new String[0]), (dialog, which) -> {
+                    if (which >= 0 && which < packages.size()) {
+                        copyMediaToApp(packages.get(which), labels.get(which));
+                    }
+                })
+                .setNegativeButton(R.string.negative, null)
+                .show();
+    }
+
+    private void copyMediaToApp(String packageName, String label) {
+        if (busy) {
+            return;
+        }
+        boolean hasVideo = controlFile(VIDEO_NAME).isFile();
+        boolean hasPhoto = controlFile(PHOTO_NAME).isFile();
+        if (!hasVideo && !hasPhoto) {
+            Toast.makeText(this, R.string.copy_to_app_none, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Intent launch = getPackageManager().getLaunchIntentForPackage(packageName);
+        if (launch == null) {
+            Toast.makeText(this, getString(R.string.copy_to_app_failed, label), Toast.LENGTH_LONG).show();
+            return;
+        }
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        launch.putExtra("com.fgcam.push", true);
+        if (hasVideo) {
+            Uri uri = Uri.parse("content://" + FgcamProvider.AUTHORITY + "/" + VIDEO_NAME);
+            grantUriPermission(packageName, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            launch.putExtra("com.fgcam.push.video", uri.toString());
+        }
+        if (hasPhoto) {
+            Uri uri = Uri.parse("content://" + FgcamProvider.AUTHORITY + "/" + PHOTO_NAME);
+            grantUriPermission(packageName, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            launch.putExtra("com.fgcam.push.photo", uri.toString());
+        }
+        try {
+            Intent push = new Intent("com.fgcam.action.PUSH_MEDIA");
+            push.setPackage(packageName);
+            push.putExtra("com.fgcam.push", true);
+            if (hasVideo) {
+                push.putExtra("com.fgcam.push.video",
+                        "content://" + FgcamProvider.AUTHORITY + "/" + VIDEO_NAME);
+            }
+            if (hasPhoto) {
+                push.putExtra("com.fgcam.push.photo",
+                        "content://" + FgcamProvider.AUTHORITY + "/" + PHOTO_NAME);
+            }
+            sendBroadcast(push);
+            startActivity(launch);
+            Toast.makeText(this, getString(R.string.copy_to_app_done, label), Toast.LENGTH_LONG).show();
+        } catch (Throwable t) {
+            Log.e(TAG, "Could not launch " + packageName, t);
+            Toast.makeText(this, getString(R.string.copy_to_app_failed, label), Toast.LENGTH_LONG).show();
         }
     }
 

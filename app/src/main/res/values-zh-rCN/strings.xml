@@ -25,4 +25,10 @@
     <string name="config_none">需要存储权限才能使用这些选项。</string>
     <string name="grant_access">授予存储权限</string>
     <string name="config_hint" tools:ignore="Typos">开关通过在 /sdcard/DCIM/Camera1 中创建标记文件生效（no-silent.jpg、private_dir.jpg、no_toast.jpg）。</string>
+    <string name="copy_to_app">复制素材到其他应用的私有目录</string>
+    <string name="copy_to_app_title">选择应用</string>
+    <string name="copy_to_app_none">请先选择视频或照片</string>
+    <string name="copy_to_app_done">正在打开 %1$s 并复制素材</string>
+    <string name="copy_to_app_failed">无法打开 %1$s</string>
+    <string name="copy_to_app_no_apps">未找到可启动的应用</string>
 </resources>

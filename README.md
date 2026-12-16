@@ -52,7 +52,13 @@ java -jar lspatch.jar -m app/build/outputs/apk/release/app-release-unsigned.apk 
 
 Install the patched target app, open FG Cam once to grant storage access and choose media, then open the target app's camera.
 
-> Note: in LSPatch the framework runs inside the patched app only. The module's content provider is usually blocked by Android package-visibility rules for the target app, so the module will fall back to the target app's private directory: `/sdcard/Android/data/<target package>/files/Camera1/`. Create that directory and place `virtual.mp4` / `1000.bmp` there, or use FG Cam's media picker to seed `DCIM/Camera1` and copy the files there. This is normal and expected.
+> Note: in LSPatch the framework runs inside the patched app only, and Android 11+ blocks apps from reading `DCIM/Camera1` without storage permission. The module therefore redirects to the target app's private directory: `/sdcard/Android/data/<target package>/files/Camera1/`. FG Cam can deliver the media there for you:
+>
+> 1. Open FG Cam, pick your replacement video and photo (they are saved to `DCIM/Camera1`).
+> 2. Tap **Copy media to another app's private folder**, scroll and choose the patched app.
+> 3. FG Cam grants the selected app read access to `virtual.mp4` and `1000.bmp` through its read-only provider and opens the app; the FG Cam module inside the app copies them into its private `Camera1` folder and shows a confirmation toast.
+>
+> You can also copy manually with adb: `adb push virtual.mp4 /sdcard/Android/data/<target package>/files/Camera1/`.
 
 ## Choosing the replacement media
 
@@ -63,7 +69,9 @@ FG Cam's configuration screen has two buttons:
 
 Both copy operations are atomic (temporary file then rename), reject empty files, run off the UI thread, and show the current file name and size.
 
-The module logs the resolution the target app requests via toast messages and Xposed logs; see the FAQ for matching resolutions.
+The module logs the resolution the target app requests via toast messages and Xposed logs; see the FAQ for matching resolutions. Toasts follow the system language (English by default, Chinese when the device is set to Chinese) and each informational toast is shown once per app process so it does not spam. You can disable toasts with `no_toast.jpg`.
+
+For apps patched with LSPatch (no root/Xposed manager), use **Copy media to another app's private folder** described above to push the selected media into the target app's private `Camera1` directory.
 
 ## Manual configuration
 

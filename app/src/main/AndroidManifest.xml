@@ -15,6 +15,13 @@
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
 
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
     <application
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
@@ -43,7 +50,7 @@
             android:name=".FgcamProvider"
             android:authorities="com.fgcam.files"
             android:exported="true"
-            android:grantUriPermissions="false"
+            android:grantUriPermissions="true"
             tools:ignore="ExportedContentProvider" />
 
         <meta-data
