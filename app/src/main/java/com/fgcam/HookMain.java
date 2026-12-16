@@ -12,6 +12,7 @@ import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.ImageFormat;
+import android.graphics.Rect;
 import android.graphics.SurfaceTexture;
 import android.hardware.Camera;
 import android.hardware.camera2.CameraCaptureSession;
@@ -21,6 +22,7 @@ import android.hardware.camera2.CaptureRequest;
 import android.hardware.camera2.params.InputConfiguration;
 import android.hardware.camera2.params.OutputConfiguration;
 import android.hardware.camera2.params.SessionConfiguration;
+import android.media.Image;
 import android.media.ImageReader;
 import android.media.MediaPlayer;
 import android.net.Uri;
@@ -37,11 +39,15 @@ import android.widget.Toast;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.nio.ByteBuffer;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 import java.util.Locale;
+import java.util.WeakHashMap;
 import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Set;
@@ -137,6 +143,48 @@ public class HookMain implements IXposedHookLoadPackage {
     private final Set<Class<?>> hookedJpegCallbackClasses = Collections.newSetFromMap(new ConcurrentHashMap<Class<?>, Boolean>());
     private final Set<Class<?>> hookedYuvCallbackClasses = Collections.newSetFromMap(new ConcurrentHashMap<Class<?>, Boolean>());
     private final Set<Surface> readerSurfaces = Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<Surface, Boolean>()));
+    private final Map<ImageReader, ReaderSpec> hookedReaders = new ConcurrentHashMap<>();
+    private final Map<Surface, ReaderSpec> readerSurfaceSpecs = new ConcurrentHashMap<>();
+    private volatile Class<?> runtimeImageClass;
+    private volatile Class<?> runtimePlaneClass;
+    private final Map<Object, FakeImageData> fakeImageData = Collections.synchronizedMap(new WeakHashMap<>());
+    private static final class CachedBytes {
+        final byte[] bytes;
+        final long sourceStamp;
+        CachedBytes(byte[] bytes, long sourceStamp) { this.bytes = bytes; this.sourceStamp = sourceStamp; }
+    }
+    private final Map<String, CachedBytes> fakeBytesCache = new ConcurrentHashMap<>();
+    private final Map<String, CachedJpegList> jpegCache = new ConcurrentHashMap<>();
+    private ImageSurfaceRenderer c1HolderImageRenderer;
+    private ImageSurfaceRenderer c1TextureImageRenderer;
+    private ImageSurfaceRenderer c2PreviewImageRenderer;
+    private ImageSurfaceRenderer c2PreviewImageRenderer2;
+    private static final class FakeImageData {
+        final int width, height, format;
+        final Image.Plane[] planes;
+        final long timestamp;
+        final Rect cropRect;
+        FakeImageData(int width, int height, int format, Image.Plane[] planes, long timestamp) {
+            this.width = width;
+            this.height = height;
+            this.format = format;
+            this.planes = planes;
+            this.timestamp = timestamp;
+            this.cropRect = new Rect(0, 0, width, height);
+        }
+    }
+
+    private static final class ReaderSpec {
+        final int width;
+        final int height;
+        final int format;
+
+        ReaderSpec(int width, int height, int format) {
+            this.width = width;
+            this.height = height;
+            this.format = format;
+        }
+    }
     private final Map<String, CachedBool> fileCache = new ConcurrentHashMap<>();
 
     private static final class CachedBool {
@@ -494,6 +542,56 @@ public class HookMain implements IXposedHookLoadPackage {
         fileCache.clear();
     }
 
+    private boolean isImagePreviewEnabled() {
+        return hasConfig("preview_image.jpg") && hasConfig("1000.bmp");
+    }
+
+    private ImageSurfaceRenderer startImageRenderer(Surface surface) {
+        try {
+            if (surface == null || !surface.isValid()) {
+                return null;
+            }
+            Bitmap bmp = getBMP("1000.bmp");
+            if (bmp == null) {
+                return null;
+            }
+            int maxSide = Math.max(bmp.getWidth(), bmp.getHeight());
+            if (maxSide > 2048) {
+                float factor = 2048f / maxSide;
+                bmp = scaleBitmap(bmp, Math.max(1, Math.round(bmp.getWidth() * factor)),
+                        Math.max(1, Math.round(bmp.getHeight() * factor)));
+            }
+            ImageSurfaceRenderer renderer = new ImageSurfaceRenderer(surface, bmp);
+            renderer.start();
+            XposedBridge.log(TAG + " [image-preview] renderer started " + surface);
+            return renderer;
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + " [image-preview] " + t);
+            return null;
+        }
+    }
+
+    private static void stopImageRenderer(ImageSurfaceRenderer renderer) {
+        if (renderer != null) {
+            try {
+                renderer.stop();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private byte[] imagePreviewFrame() {
+        if (previewWidth <= 0 || previewHeight <= 0) {
+            return null;
+        }
+        byte[] yuv = getCachedYuv(previewWidth, previewHeight, imageSourceStamp());
+        if (yuv == null) {
+            yuv = new byte[previewWidth * previewHeight * 3 / 2];
+            Arrays.fill(yuv, (byte) 0x80);
+        }
+        return yuv;
+    }
+
     private VideoSource resolveVideoSource() {
         if (!hasConfig("virtual.mp4")) {
             return null;
@@ -555,7 +653,7 @@ public class HookMain implements IXposedHookLoadPackage {
                 if (hasConfig("disable.jpg")) {
                     return;
                 }
-                if (!hasConfig("virtual.mp4")) {
+                if (!hasConfig("virtual.mp4") && !isImagePreviewEnabled()) {
                     showToastIfAllowed(msgMissingVideo(videoPath));
                     return;
                 }
@@ -752,47 +850,55 @@ public class HookMain implements IXposedHookLoadPackage {
                 if (hasConfig("disable.jpg")) {
                     return;
                 }
-                if (!hasConfig("virtual.mp4")) {
+                boolean imagePreview = isImagePreviewEnabled();
+                if (!hasConfig("virtual.mp4") && !imagePreview) {
                     showToastIfAllowed(msgMissingVideo(videoPath));
                     return;
                 }
-                VideoSource source = resolveVideoSource();
-                if (source == null) {
+                VideoSource source = imagePreview ? null : resolveVideoSource();
+                if (!imagePreview && source == null) {
                     showToastIfAllowed(msgMissingVideo(videoPath));
                     return;
                 }
                 audioPlaying = false;
-                XposedBridge.log(TAG + " 开始预览");
+                XposedBridge.log(TAG + " 开始预览" + (imagePreview ? "（图片）" : ""));
                 c1StartCamera = (Camera) param.thisObject;
                 boolean playSound = hasConfig("no-silent.jpg");
 
                 if (c1PreviewHolder != null) {
                     releasePlayer(c1HolderPlayer);
-                    c1HolderPlayer = new MediaPlayer();
+                    c1HolderPlayer = null;
+                    stopImageRenderer(c1HolderImageRenderer);
+                    c1HolderImageRenderer = null;
                     Surface holderSurface = c1PreviewHolder.getSurface();
                     if (holderSurface == null || !holderSurface.isValid()) {
                         return;
                     }
-                    c1HolderPlayer.setSurface(holderSurface);
-                    if (!playSound) {
-                        c1HolderPlayer.setVolume(0, 0);
-                        audioPlaying = false;
+                    if (imagePreview) {
+                        c1HolderImageRenderer = startImageRenderer(holderSurface);
                     } else {
-                        audioPlaying = true;
-                    }
-                    c1HolderPlayer.setLooping(true);
-                    c1HolderPlayer.setOnPreparedListener(mp -> {
-                        try {
-                            mp.start();
-                        } catch (Throwable t) {
-                            XposedBridge.log(TAG + " [player] " + t);
+                        c1HolderPlayer = new MediaPlayer();
+                        c1HolderPlayer.setSurface(holderSurface);
+                        if (!playSound) {
+                            c1HolderPlayer.setVolume(0, 0);
+                            audioPlaying = false;
+                        } else {
+                            audioPlaying = true;
                         }
-                    });
-                    try {
-                        setPlayerDataSource(c1HolderPlayer, source);
-                        c1HolderPlayer.prepare();
-                    } catch (Exception e) {
-                        XposedBridge.log(TAG + " " + e.toString());
+                        c1HolderPlayer.setLooping(true);
+                        c1HolderPlayer.setOnPreparedListener(mp -> {
+                            try {
+                                mp.start();
+                            } catch (Throwable t) {
+                                XposedBridge.log(TAG + " [player] " + t);
+                            }
+                        });
+                        try {
+                            setPlayerDataSource(c1HolderPlayer, source);
+                            c1HolderPlayer.prepare();
+                        } catch (Exception e) {
+                            XposedBridge.log(TAG + " " + e.toString());
+                        }
                     }
                 }
 
@@ -805,27 +911,34 @@ public class HookMain implements IXposedHookLoadPackage {
                     }
                     mSurface = new Surface(previewSurfaceTexture);
                     releasePlayer(c1MediaPlayer);
-                    c1MediaPlayer = new MediaPlayer();
-                    c1MediaPlayer.setSurface(mSurface);
-                    if (!playSound) {
-                        c1MediaPlayer.setVolume(0, 0);
-                        audioPlaying = false;
+                    c1MediaPlayer = null;
+                    stopImageRenderer(c1TextureImageRenderer);
+                    c1TextureImageRenderer = null;
+                    if (imagePreview) {
+                        c1TextureImageRenderer = startImageRenderer(mSurface);
                     } else {
-                        audioPlaying = true;
-                    }
-                    c1MediaPlayer.setLooping(true);
-                    c1MediaPlayer.setOnPreparedListener(mp -> {
-                        try {
-                            mp.start();
-                        } catch (Throwable t) {
-                            XposedBridge.log(TAG + " [player] " + t);
+                        c1MediaPlayer = new MediaPlayer();
+                        c1MediaPlayer.setSurface(mSurface);
+                        if (!playSound) {
+                            c1MediaPlayer.setVolume(0, 0);
+                            audioPlaying = false;
+                        } else {
+                            audioPlaying = true;
                         }
-                    });
-                    try {
-                        setPlayerDataSource(c1MediaPlayer, source);
-                        c1MediaPlayer.prepare();
-                    } catch (Exception e) {
-                        XposedBridge.log(TAG + " " + e.toString());
+                        c1MediaPlayer.setLooping(true);
+                        c1MediaPlayer.setOnPreparedListener(mp -> {
+                            try {
+                                mp.start();
+                            } catch (Throwable t) {
+                                XposedBridge.log(TAG + " [player] " + t);
+                            }
+                        });
+                        try {
+                            setPlayerDataSource(c1MediaPlayer, source);
+                            c1MediaPlayer.prepare();
+                        } catch (Exception e) {
+                            XposedBridge.log(TAG + " " + e.toString());
+                        }
                     }
                 }
             }
@@ -838,7 +951,7 @@ public class HookMain implements IXposedHookLoadPackage {
                 if (hasConfig("disable.jpg")) {
                     return;
                 }
-                if (!hasConfig("virtual.mp4")) {
+                if (!hasConfig("virtual.mp4") && !isImagePreviewEnabled()) {
                     showToastIfAllowed(msgMissingVideo(videoPath));
                     return;
                 }
@@ -880,7 +993,7 @@ public class HookMain implements IXposedHookLoadPackage {
                 if (hasConfig("disable.jpg")) {
                     return;
                 }
-                if (!hasConfig("virtual.mp4")) {
+                if (!hasConfig("virtual.mp4") && !isImagePreviewEnabled()) {
                     showToastIfAllowed(msgMissingVideo(videoPath));
                     return;
                 }
@@ -889,6 +1002,19 @@ public class HookMain implements IXposedHookLoadPackage {
                     return;
                 }
                 if (target.equals(c2VirtualSurface)) {
+                    return;
+                }
+                ReaderSpec targetSpec = readerSurfaceSpecs.get(target);
+                if (targetSpec != null) {
+                    if (isFakeableReaderFormat(targetSpec.format)) {
+                        // Keep the reader surface in the request so the HAL can satisfy still-capture
+                        // templates (JPEG/YUV streams). The app gets synthesized images on acquire.
+                        return;
+                    }
+                    // ImageReader with a format we cannot feed (e.g. PRIVATE): its images are
+                    // faked on acquire; never attach a decoder/MediaPlayer surface to it.
+                    XposedBridge.log(TAG + " 忽略不支持的渲染器：" + targetSpec.format);
+                    param.args[0] = c2VirtualSurface;
                     return;
                 }
                 boolean isReader = readerSurfaces.contains(target)
@@ -906,7 +1032,7 @@ public class HookMain implements IXposedHookLoadPackage {
                         c2PreviewSurface2 = target;
                     }
                 }
-                XposedBridge.log(TAG + " 添加目标：" + target.toString());
+                XposedBridge.log(TAG + " 添加目标：" + target.toString() + " -> " + (isReader ? "reader" : "preview"));
                 param.args[0] = c2VirtualSurface;
             }
         });
@@ -920,7 +1046,7 @@ public class HookMain implements IXposedHookLoadPackage {
                 if (hasConfig("disable.jpg")) {
                     return;
                 }
-                if (!hasConfig("virtual.mp4")) {
+                if (!hasConfig("virtual.mp4") && !isImagePreviewEnabled()) {
                     showToastIfAllowed(msgMissingVideo(videoPath));
                     return;
                 }
@@ -950,7 +1076,7 @@ public class HookMain implements IXposedHookLoadPackage {
                 if (hasConfig("disable.jpg")) {
                     return;
                 }
-                if (!hasConfig("virtual.mp4")) {
+                if (!hasConfig("virtual.mp4") && !isImagePreviewEnabled()) {
                     showToastIfAllowed(msgMissingVideo(videoPath));
                     return;
                 }
@@ -963,16 +1089,47 @@ public class HookMain implements IXposedHookLoadPackage {
             }
         });
 
+
         tryHook("android.media.ImageReader", lpparam.classLoader, "newInstance",
                 int.class, int.class, int.class, int.class, new ImageReaderHook());
         tryHook("android.media.ImageReader", lpparam.classLoader, "newInstance",
                 int.class, int.class, int.class, int.class, long.class, new ImageReaderHook());
 
+        XC_MethodHook acquireHook = new XC_MethodHook() {
+            @Override
+            protected void afterHookedMethod(MethodHookParam param) {
+                if (!hookedReaders.containsKey(param.thisObject)) {
+                    return;
+                }
+                ensureRuntimeImageClasses();
+                Object real = param.getResult();
+                if (real instanceof Image) {
+                    Image img = (Image) real;
+                    ReaderSpec spec = hookedReaders.get(param.thisObject);
+                    if (injectIntoRealImage(img, spec)) {
+                        // The app gets the real Image object (real native buffer, real HAL state)
+                        // with our replacement content written into its plane buffers.
+                        return;
+                    }
+                    try {
+                        img.close();
+                    } catch (Throwable ignored) {
+                    }
+                }
+                Image fake = createFakeImage((ImageReader) param.thisObject);
+                if (fake != null) {
+                    param.setResult(fake);
+                }
+            }
+        };
+        tryHook(ImageReader.class, "acquireLatestImage", acquireHook);
+        tryHook(ImageReader.class, "acquireNextImage", acquireHook);
+
         tryHook("android.hardware.camera2.CameraCaptureSession.CaptureCallback", lpparam.classLoader, "onCaptureFailed",
                 CameraCaptureSession.class, CaptureRequest.class, CaptureFailure.class, new XC_MethodHook() {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam param) {
-                        XposedBridge.log(TAG + " onCaptureFailed" + "原因：" + ((CaptureFailure) param.args[2]).getReason());
+                        XposedBridge.log(TAG + " onCaptureFailed reason=" + ((CaptureFailure) param.args[2]).getReason());
                     }
                 });
     }
@@ -994,14 +1151,586 @@ public class HookMain implements IXposedHookLoadPackage {
         protected void afterHookedMethod(MethodHookParam param) {
             Object result = param.getResult();
             if (result instanceof ImageReader) {
+                ImageReader reader = (ImageReader) result;
+                int format = (int) param.args[2];
+                ReaderSpec spec = new ReaderSpec((int) param.args[0], (int) param.args[1], format);
+                hookedReaders.put(reader, spec);
                 try {
-                    Surface surface = ((ImageReader) result).getSurface();
+                    Surface surface = reader.getSurface();
                     if (surface != null) {
-                        readerSurfaces.add(surface);
+                        readerSurfaceSpecs.put(surface, spec);
+                        boolean fakeable = format == ImageFormat.JPEG || format == ImageFormat.YUV_420_888 || format == ImageFormat.NV21;
+                        if (fakeable) {
+                            readerSurfaces.add(surface);
+                        }
                     }
                 } catch (Throwable ignored) {
                 }
             }
+        }
+    }
+
+    @SuppressLint("UnspecifiedRegisterReceiverFlag")
+    private void ensureRuntimeImageClasses() {
+        if (runtimeImageClass != null && runtimePlaneClass != null) {
+            return;
+        }
+        try {
+            Class<?> imageClass = Class.forName("android.media.ImageReader$SurfaceImage");
+            Class<?> planeClass = Class.forName("android.media.ImageReader$SurfaceImage$SurfacePlane");
+            runtimeImageClass = imageClass;
+            runtimePlaneClass = planeClass;
+            XposedBridge.log(TAG + " [fake-image] resolved " + imageClass.getSimpleName());
+            hookFakeImageMethods(imageClass, planeClass);
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + " [fake-image] class lookup failed: " + t);
+        }
+    }
+
+    private static Object allocateInstance(Class<?> clazz) throws Exception {
+        try {
+            java.lang.reflect.Constructor<?> ctor = clazz.getDeclaredConstructors()[0];
+            ctor.setAccessible(true);
+            Class<?>[] types = ctor.getParameterTypes();
+            Object[] args = new Object[types.length];
+            for (int i = 0; i < types.length; i++) {
+                if (types[i] == int.class) args[i] = 0;
+                else if (types[i] == long.class) args[i] = 0L;
+                else if (types[i] == boolean.class) args[i] = false;
+                else args[i] = null;
+            }
+            try {
+                return ctor.newInstance(args);
+            } catch (Throwable ignored) {
+            }
+        } catch (Throwable ignored) {
+        }
+        Class<?> unsafeClass = Class.forName("sun.misc.Unsafe");
+        return null;
+    }
+
+    private void hookFakeImageMethods(Class<?> imageClass, Class<?> planeClass) {
+        try {
+            // Image level (may be inherited from Image base class).
+            hookGetter(Image.class, "getWidth", param -> {
+                FakeImageData d = fakeImageData.get(param.thisObject);
+                if (d != null) { param.setResult(d.width); return true; }
+                return false;
+            });
+            hookGetter(Image.class, "getHeight", param -> {
+                FakeImageData d = fakeImageData.get(param.thisObject);
+                if (d != null) { param.setResult(d.height); return true; }
+                return false;
+            });
+            hookGetter(Image.class, "getFormat", param -> {
+                FakeImageData d = fakeImageData.get(param.thisObject);
+                if (d != null) { param.setResult(d.format); return true; }
+                return false;
+            });
+            hookGetter(imageClass, "getFormat", param -> {
+                FakeImageData d = fakeImageData.get(param.thisObject);
+                if (d != null) { param.setResult(d.format); return true; }
+                return false;
+            });
+            hookGetter(imageClass, "getWidth", param -> {
+                FakeImageData d = fakeImageData.get(param.thisObject);
+                if (d != null) { param.setResult(d.width); return true; }
+                return false;
+            });
+            hookGetter(imageClass, "getHeight", param -> {
+                FakeImageData d = fakeImageData.get(param.thisObject);
+                if (d != null) { param.setResult(d.height); return true; }
+                return false;
+            });
+            hookGetter(Image.class, "getPlanes", param -> {
+                FakeImageData d = fakeImageData.get(param.thisObject);
+                if (d != null) { param.setResult(d.planes); return true; }
+                return false;
+            });
+            hookGetter(imageClass, "getPlanes", param -> {
+                FakeImageData d = fakeImageData.get(param.thisObject);
+                if (d != null) { param.setResult(d.planes); return true; }
+                return false;
+            });
+            hookGetter(Image.class, "getTimestamp", param -> {
+                FakeImageData d = fakeImageData.get(param.thisObject);
+                if (d != null) { param.setResult(d.timestamp); return true; }
+                return false;
+            });
+            hookGetter(imageClass, "getTimestamp", param -> {
+                FakeImageData d = fakeImageData.get(param.thisObject);
+                if (d != null) { param.setResult(d.timestamp); return true; }
+                return false;
+            });
+            hookGetter(Image.class, "getCropRect", param -> {
+                FakeImageData d = fakeImageData.get(param.thisObject);
+                if (d != null) { param.setResult(new Rect(0, 0, d.width, d.height)); return true; }
+                return false;
+            });
+            hookGetter(imageClass, "getCropRect", param -> {
+                FakeImageData d = fakeImageData.get(param.thisObject);
+                if (d != null) { param.setResult(new Rect(0, 0, d.width, d.height)); return true; }
+                return false;
+            });
+            hookGetter(Image.class, "close", param -> {
+                if (fakeImageData.remove(param.thisObject) != null) {
+                    param.setResult(null);
+                    return true;
+                }
+                return false;
+            });
+            hookGetter(imageClass, "close", param -> {
+                if (fakeImageData.remove(param.thisObject) != null) {
+                    param.setResult(null);
+                    return true;
+                }
+                return false;
+            });
+            hookGetter(Image.class, "getDataSpace", param -> {
+                FakeImageData d = fakeImageData.get(param.thisObject);
+                if (d != null) { param.setResult(0); return true; }
+                return false;
+            });
+            hookGetter(imageClass, "getDataSpace", param -> {
+                FakeImageData d = fakeImageData.get(param.thisObject);
+                if (d != null) { param.setResult(0); return true; }
+                return false;
+            });
+            hookGetter(Image.class, "setCropRect", param -> {
+                if (fakeImageData.containsKey(param.thisObject)) { param.setResult(null); return true; }
+                return false;
+            });
+            hookGetter(imageClass, "setCropRect", param -> {
+                if (fakeImageData.containsKey(param.thisObject)) { param.setResult(null); return true; }
+                return false;
+            });
+            hookGetter(Image.class, "setTimestamp", param -> {
+                if (fakeImageData.containsKey(param.thisObject)) { param.setResult(null); return true; }
+                return false;
+            });
+            hookGetter(imageClass, "setTimestamp", param -> {
+                if (fakeImageData.containsKey(param.thisObject)) { param.setResult(null); return true; }
+                return false;
+            });
+
+            // Plane level: SurfacePlane getters read fields, but hook for safety.
+            if (planeClass != null) {
+                hookGetter(planeClass, "getBuffer", param -> {
+                    try {
+                        java.lang.reflect.Field f = planeClass.getDeclaredField("mBuffer");
+                        f.setAccessible(true);
+                        param.setResult(f.get(param.thisObject));
+                        return true;
+                    } catch (Throwable ignored) { return false; }
+                });
+                hookGetter(planeClass, "getRowStride", param -> {
+                    try {
+                        java.lang.reflect.Field f = planeClass.getDeclaredField("mRowStride");
+                        f.setAccessible(true);
+                        param.setResult(f.getInt(param.thisObject));
+                        return true;
+                    } catch (Throwable ignored) { return false; }
+                });
+                hookGetter(planeClass, "getPixelStride", param -> {
+                    try {
+                        java.lang.reflect.Field f = planeClass.getDeclaredField("mPixelStride");
+                        f.setAccessible(true);
+                        param.setResult(f.getInt(param.thisObject));
+                        return true;
+                    } catch (Throwable ignored) { return false; }
+                });
+            }
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + " [fake-image] hook methods failed: " + t);
+        }
+    }
+
+    private interface FakeGetter {
+        boolean apply(XC_MethodHook.MethodHookParam param);
+    }
+
+    private void hookGetter(Class<?> clazz, String name, FakeGetter getter) {
+        try {
+            XposedHelpers.findAndHookMethod(clazz, name, new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    try {
+                        if (getter.apply(param)) {
+                            // setResult() before the original runs skips the original method.
+                            return;
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private Object buildFakePlane(byte[] bytes, int rowStride, int pixelStride) throws Exception {
+        Class<?> planeClass = runtimePlaneClass;
+        if (planeClass == null) {
+            return null;
+        }
+        Object plane = allocateViaUnsafe(planeClass);
+        if (plane == null) {
+            return null;
+        }
+        setField(planeClass, plane, "mBuffer", ByteBuffer.wrap(bytes), "mByteBuffer");
+        setField(planeClass, plane, "mRowStride", rowStride);
+        setField(planeClass, plane, "mPixelStride", pixelStride);
+        return plane;
+    }
+
+    private static Object allocateViaUnsafe(Class<?> clazz) throws Exception {
+        Class<?> unsafeClass = Class.forName("sun.misc.Unsafe");
+        java.lang.reflect.Field theUnsafe = unsafeClass.getDeclaredField("theUnsafe");
+        theUnsafe.setAccessible(true);
+        Object unsafe = theUnsafe.get(null);
+        java.lang.reflect.Method allocateInstance = unsafeClass.getMethod("allocateInstance", Class.class);
+        return allocateInstance.invoke(unsafe, clazz);
+    }
+
+    private static void setField(Class<?> clazz, Object obj, String name, Object value, String... alternatives) {
+        String[] names = new String[alternatives.length + 1];
+        names[0] = name;
+        System.arraycopy(alternatives, 0, names, 1, alternatives.length);
+        Class<?> c = clazz;
+        while (c != null) {
+            for (String n : names) {
+                try {
+                    java.lang.reflect.Field f = c.getDeclaredField(n);
+                    f.setAccessible(true);
+                    f.set(obj, value);
+                    return;
+                } catch (Throwable ignored) {
+                }
+            }
+            c = c.getSuperclass();
+        }
+    }
+
+    private static long imageSourceStamp() {
+        try {
+            File f = publicFile("1000.bmp");
+            long a = f.exists() ? f.lastModified() : 0L;
+            if (videoPath != null) {
+                File g = new File(videoPath, "1000.bmp");
+                if (g.exists()) {
+                    a = Math.max(a, g.lastModified());
+                }
+            }
+            return a;
+        } catch (Throwable ignored) {
+            return 0L;
+        }
+    }
+
+    private static final int[] JPEG_QUALITIES = {100, 92, 85, 75, 65, 50, 35, 20};
+
+    private static final class CachedJpegList {
+        final java.util.List<byte[]> candidates;
+        final long sourceStamp;
+
+        CachedJpegList(java.util.List<byte[]> candidates, long sourceStamp) {
+            this.candidates = candidates;
+            this.sourceStamp = sourceStamp;
+        }
+    }
+
+    /**
+     * Returns the highest-quality JPEG encoding of 1000.bmp at the given size that fits in
+     * {@code capacity} bytes. Images are cached per size and regenerated when the source changes.
+     */
+    private byte[] getCachedJpegFitting(int width, int height, long stamp, int capacity) {
+        String key = "jpeg:" + width + "x" + height;
+        CachedJpegList cached = jpegCache.get(key);
+        boolean fits = false;
+        if (cached != null && cached.sourceStamp == stamp) {
+            for (byte[] candidate : cached.candidates) {
+                if (candidate.length + 8 <= capacity) {
+                    fits = true;
+                    break;
+                }
+            }
+        }
+        if (cached == null || cached.sourceStamp != stamp || !fits) {
+            Bitmap pict = getBMP("1000.bmp");
+            if (pict == null) {
+                return null;
+            }
+            Bitmap scaled = scaleBitmap(pict, width, height);
+            java.util.List<byte[]> candidates = new ArrayList<>();
+            for (int quality : JPEG_QUALITIES) {
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                scaled.compress(Bitmap.CompressFormat.JPEG, quality, out);
+                byte[] bytes = out.toByteArray();
+                candidates.add(bytes);
+                if (bytes.length + 8 <= capacity) {
+                    break;
+                }
+            }
+            cached = new CachedJpegList(candidates, stamp);
+            jpegCache.put(key, cached);
+        }
+        byte[] best = null;
+        for (byte[] candidate : cached.candidates) {
+            if (candidate.length <= capacity) {
+                best = candidate;
+                if (candidate.length + 8 <= capacity) {
+                    break;
+                }
+            }
+        }
+        return best;
+    }
+
+    private byte[] getCachedJpeg(int width, int height, long stamp) {
+        String key = "jpeg:" + width + "x" + height;
+        CachedJpegList cached = jpegCache.get(key);
+        if (cached == null || cached.sourceStamp != stamp) {
+            Bitmap pict = getBMP("1000.bmp");
+            if (pict == null) {
+                return null;
+            }
+            pict = scaleBitmap(pict, width, height);
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            pict.compress(Bitmap.CompressFormat.JPEG, 100, out);
+            cached = new CachedJpegList(Collections.singletonList(out.toByteArray()), stamp);
+            jpegCache.put(key, cached);
+        }
+        return cached.candidates.get(0);
+    }
+
+    private byte[] getCachedYuv(int width, int height, long stamp) {
+        String key = "yuv:" + width + "x" + height;
+        CachedBytes cached = fakeBytesCache.get(key);
+        if (cached == null || cached.sourceStamp != stamp) {
+            Bitmap pict = getBMP("1000.bmp");
+            byte[] yuv;
+            if (pict != null) {
+                pict = scaleBitmap(pict, width, height);
+                yuv = getYUVByBitmap(pict);
+            } else {
+                yuv = new byte[width * height * 3 / 2];
+                java.util.Arrays.fill(yuv, (byte) 0x80);
+            }
+            if (yuv == null) {
+                return null;
+            }
+            cached = new CachedBytes(yuv, stamp);
+            fakeBytesCache.put(key, cached);
+        }
+        return cached.bytes;
+    }
+
+    /**
+     * Ported from the Frida Hook Engine approach: keep the real Image returned by the camera
+     * (so HAL state, buffer ownership and getters stay valid) and overwrite its plane buffers
+     * with the replacement JPEG/YUV data. Falls back to false when the buffer is too small.
+     */
+    private boolean injectIntoRealImage(Image img, ReaderSpec spec) {
+        try {
+            if (img == null || hasConfig("disable.jpg") || hasConfig("no_fake_image.jpg")) {
+                return false;
+            }
+            int format = spec != null ? spec.format : img.getFormat();
+            int width = spec != null ? spec.width : img.getWidth();
+            int height = spec != null ? spec.height : img.getHeight();
+            long stamp = imageSourceStamp();
+            Image.Plane[] planes = img.getPlanes();
+            if (planes == null || planes.length == 0 || planes[0] == null) {
+                return false;
+            }
+            if (format == ImageFormat.JPEG) {
+                ByteBuffer buf = planes[0].getBuffer();
+                int capacity = buf.capacity();
+                byte[] jpeg = getCachedJpegFitting(width, height, stamp, capacity);
+                if (jpeg == null) {
+                    XposedBridge.log(TAG + " [inject-real] no jpeg fits: cap=" + capacity + " " + width + "x" + height);
+                    return false;
+                }
+                buf.clear();
+                buf.put(jpeg);
+                int remainder = capacity - jpeg.length;
+                if (remainder >= 8) {
+                    byte[] zeros = new byte[Math.min(remainder, 64 * 1024)];
+                    int left = remainder;
+                    while (left > 0) {
+                        int chunk = Math.min(left, zeros.length);
+                        buf.put(zeros, 0, chunk);
+                        left -= chunk;
+                    }
+                    // 8-byte trailer with the payload size (same layout as the Frida Hook Engine).
+                    buf.position(capacity - 8);
+                    buf.order(java.nio.ByteOrder.LITTLE_ENDIAN);
+                    buf.putShort((short) 0x00FF);
+                    buf.putShort((short) 0);
+                    buf.putInt(jpeg.length);
+                }
+                buf.position(0);
+                return true;
+            }
+            if (format == ImageFormat.YUV_420_888 && planes.length >= 3) {
+                byte[] yuv = getCachedYuv(width, height, stamp);
+                XposedBridge.log(TAG + " [inject-real] YUV " + width + "x" + height + " stride=" + planes[0].getRowStride() + "/" + planes[0].getPixelStride());
+                if (yuv == null) {
+                    return false;
+                }
+                int ySize = width * height;
+                int cWidth = Math.max(1, width / 2);
+                int cHeight = Math.max(1, height / 2);
+                Image.Plane yPlane = planes[0];
+                Image.Plane uPlane = planes[1];
+                Image.Plane vPlane = planes[2];
+                int yRowStride = yPlane.getRowStride();
+                int yPixelStride = yPlane.getPixelStride();
+                ByteBuffer yBuf = yPlane.getBuffer();
+                if (yPixelStride == 1) {
+                    for (int row = 0; row < height; row++) {
+                        int off = row * width;
+                        int pos = row * yRowStride;
+                        if (pos + width > yBuf.capacity()) {
+                            return false;
+                        }
+                        yBuf.position(pos);
+                        yBuf.put(yuv, off, Math.min(width, ySize - off));
+                    }
+                } else {
+                    return false;
+                }
+                int uRowStride = uPlane.getRowStride();
+                int uPixelStride = uPlane.getPixelStride();
+                int vRowStride = vPlane.getRowStride();
+                int vPixelStride = vPlane.getPixelStride();
+                ByteBuffer uBuf = uPlane.getBuffer();
+                ByteBuffer vBuf = vPlane.getBuffer();
+                int chromaOffset = ySize;
+                int cSize = cWidth * cHeight;
+                if (uPixelStride == 1 && vPixelStride == 1) {
+                    for (int row = 0; row < cHeight; row++) {
+                        for (int col = 0; col < cWidth; col++) {
+                            int idx = row * cWidth + col;
+                            int src = chromaOffset + idx * 2;
+                            if (src + 1 >= yuv.length) {
+                                break;
+                            }
+                            uBuf.position(row * uRowStride + col);
+                            uBuf.put(yuv[src + 1]);
+                            vBuf.position(row * vRowStride + col);
+                            vBuf.put(yuv[src]);
+                        }
+                    }
+                } else if (uPixelStride == 2 && vPixelStride == 2) {
+                    for (int row = 0; row < cHeight; row++) {
+                        for (int col = 0; col < cWidth; col++) {
+                            int idx = row * cWidth + col;
+                            int src = chromaOffset + idx * 2;
+                            if (src + 1 >= yuv.length) {
+                                break;
+                            }
+                            int pos = row * uRowStride + col * 2;
+                            uBuf.position(pos);
+                            uBuf.put(yuv[src + 1]);
+                            vBuf.position(pos);
+                            vBuf.put(yuv[src]);
+                        }
+                    }
+                } else {
+                    return false;
+                }
+                yBuf.position(0);
+                uBuf.position(0);
+                vBuf.position(0);
+                return true;
+            }
+            XposedBridge.log(TAG + " [inject-real] unsupported format=" + format + " planes=" + planes.length + " " + width + "x" + height);
+            return false;
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + " [inject-real-image] " + t);
+            return false;
+        }
+    }
+
+    private Image createFakeImage(ImageReader reader) {
+        try {
+            if (reader == null || hasConfig("disable.jpg") || hasConfig("no_fake_image.jpg")) {
+                return null;
+            }
+            if (runtimeImageClass == null || runtimePlaneClass == null) {
+                return null;
+            }
+            ReaderSpec spec = hookedReaders.get(reader);
+            int format = spec != null ? spec.format : ImageFormat.YUV_420_888;
+            int width = spec != null ? spec.width : reader.getWidth();
+            int height = spec != null ? spec.height : reader.getHeight();
+            long stamp = imageSourceStamp();
+            Object[] planes;
+            if (format != ImageFormat.JPEG && format != ImageFormat.YUV_420_888 && format != ImageFormat.NV21) {
+                byte[] dummy = new byte[Math.max(1, width * height)];
+                planes = new Object[]{buildFakePlane(dummy, width, 1)};
+            } else if (format == ImageFormat.JPEG) {
+                byte[] jpeg = getCachedJpeg(width, height, stamp);
+                if (jpeg == null) {
+                    return null;
+                }
+                planes = new Object[]{buildFakePlane(jpeg, jpeg.length, 1)};
+            } else {
+                byte[] yuv = getCachedYuv(width, height, stamp);
+                if (yuv == null) {
+                    return null;
+                }
+                int ySize = width * height;
+                int cWidth = Math.max(1, width / 2);
+                int cHeight = Math.max(1, height / 2);
+                int cSize = cWidth * cHeight;
+                byte[] yPlane = new byte[ySize];
+                System.arraycopy(yuv, 0, yPlane, 0, Math.min(ySize, yuv.length));
+                byte[] uPlane = new byte[cSize];
+                byte[] vPlane = new byte[cSize];
+                int offset = ySize;
+                for (int i = 0; i < cSize; i++) {
+                    int src = offset + i * 2;
+                    if (src + 1 < yuv.length) {
+                        vPlane[i] = yuv[src];
+                        uPlane[i] = yuv[src + 1];
+                    }
+                }
+                planes = new Object[]{
+                        buildFakePlane(yPlane, width, 1),
+                        buildFakePlane(uPlane, cWidth, 1),
+                        buildFakePlane(vPlane, cWidth, 1)
+                };
+            }
+            Object planeArray = java.lang.reflect.Array.newInstance(Image.Plane.class, planes.length);
+            for (int i = 0; i < planes.length; i++) {
+                java.lang.reflect.Array.set(planeArray, i, planes[i]);
+            }
+            Class<?> imageClass = runtimeImageClass;
+            Object image = allocateViaUnsafe(imageClass);
+            if (image == null) {
+                return null;
+            }
+            Image.Plane[] typedPlanes = new Image.Plane[planes.length];
+            for (int i = 0; i < planes.length; i++) {
+                typedPlanes[i] = (Image.Plane) planes[i];
+            }
+            fakeImageData.put(image, new FakeImageData(width, height, format, typedPlanes, System.nanoTime()));
+            setField(imageClass, image, "mWidth", width);
+            setField(imageClass, image, "mHeight", height);
+            setField(imageClass, image, "mFormat", format);
+            setField(imageClass, image, "mTimestamp", System.nanoTime());
+            setField(imageClass, image, "mPlanes", planeArray);
+            setField(imageClass, image, "mCropRect", new Rect(0, 0, width, height));
+            setField(imageClass, image, "mIsImageValid", true);
+            setField(imageClass, image, "this$0", reader);
+            setField(imageClass, image, "mDataSpace", 0);
+            setField(imageClass, image, "mNativeBuffer", 0L);
+            setField(imageClass, image, "mTransform", 0);
+            return (Image) image;
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + " [fake-image] " + t);
+            return null;
         }
     }
 
@@ -1069,8 +1798,34 @@ public class HookMain implements IXposedHookLoadPackage {
             boolean any = false;
             any |= copyUriToFile(ctx, intent.getStringExtra(EXTRA_PUSH_VIDEO), new File(cameraDir, "virtual.mp4"));
             any |= copyUriToFile(ctx, intent.getStringExtra(EXTRA_PUSH_PHOTO), new File(cameraDir, "1000.bmp"));
-            if (any) {
-                XposedBridge.log(TAG + " received media from FG Cam: " + cameraDir);
+            boolean markersChanged = false;
+            String[] markers = {"no-silent.jpg", "private_dir.jpg", "no_toast.jpg",
+                    "preview_image.jpg", "disable.jpg", "force_show.jpg"};
+            for (String marker : markers) {
+                String key = "com.fgcam.push.marker." + marker;
+                if (!intent.hasExtra(key)) {
+                    continue;
+                }
+                boolean enabled = intent.getBooleanExtra(key, false);
+                File markerFile = new File(cameraDir, marker);
+                try {
+                    if (enabled) {
+                        if (!markerFile.exists()) {
+                            //noinspection ResultOfMethodCallIgnored
+                            markerFile.createNewFile();
+                            markersChanged = true;
+                        }
+                    } else if (markerFile.exists()) {
+                        //noinspection ResultOfMethodCallIgnored
+                        markerFile.delete();
+                        markersChanged = true;
+                    }
+                } catch (Throwable t) {
+                    XposedBridge.log(TAG + " [push-marker] " + marker + ": " + t);
+                }
+            }
+            if (any || markersChanged) {
+                XposedBridge.log(TAG + " received media from FG Cam: " + cameraDir + " markersChanged=" + markersChanged);
                 fileCache.clear();
                 shownToasts.remove(msgMediaReceived());
                 showToastIfAllowed(msgMediaReceived());
@@ -1127,7 +1882,7 @@ public class HookMain implements IXposedHookLoadPackage {
         if (hasConfig("disable.jpg")) {
             return;
         }
-        if (!hasConfig("virtual.mp4")) {
+        if (!hasConfig("virtual.mp4") && !isImagePreviewEnabled()) {
             showToastIfAllowed(msgMissingVideo(videoPath));
             return;
         }
@@ -1139,16 +1894,19 @@ public class HookMain implements IXposedHookLoadPackage {
     }
 
     private void process_camera2_play() {
+        boolean imagePreview = isImagePreviewEnabled();
         VideoSource source = resolveVideoSource();
-        if (source == null) {
+        if (source == null && !imagePreview) {
             return;
         }
-        if (c2ReaderSurface != null) {
+        if (source != null && c2ReaderSurface != null) {
+            ReaderSpec spec1 = readerSurfaceSpecs.get(c2ReaderSurface);
+            int fmt1 = spec1 != null ? spec1.format : imageReaderFormat;
             stopDecoder(c2ReaderDecoder);
             c2ReaderDecoder = null;
             c2ReaderDecoder = new VideoToFrames();
             try {
-                if (imageReaderFormat == ImageFormat.JPEG) {
+                if (fmt1 == ImageFormat.JPEG) {
                     c2ReaderDecoder.setSaveFrames("null", OutputImageFormat.JPEG);
                 } else {
                     c2ReaderDecoder.setSaveFrames("null", OutputImageFormat.NV21);
@@ -1160,12 +1918,14 @@ public class HookMain implements IXposedHookLoadPackage {
             }
         }
 
-        if (c2ReaderSurface2 != null) {
+        if (source != null && c2ReaderSurface2 != null) {
+            ReaderSpec spec2 = readerSurfaceSpecs.get(c2ReaderSurface2);
+            int fmt2 = spec2 != null ? spec2.format : imageReaderFormat;
             stopDecoder(c2ReaderDecoder1);
             c2ReaderDecoder1 = null;
             c2ReaderDecoder1 = new VideoToFrames();
             try {
-                if (imageReaderFormat == ImageFormat.JPEG) {
+                if (fmt2 == ImageFormat.JPEG) {
                     c2ReaderDecoder1.setSaveFrames("null", OutputImageFormat.JPEG);
                 } else {
                     c2ReaderDecoder1.setSaveFrames("null", OutputImageFormat.NV21);
@@ -1180,47 +1940,61 @@ public class HookMain implements IXposedHookLoadPackage {
         boolean playSound = hasConfig("no-silent.jpg");
         if (c2PreviewSurface != null) {
             releasePlayer(c2PreviewPlayer);
-            c2PreviewPlayer = new MediaPlayer();
-            c2PreviewPlayer.setSurface(c2PreviewSurface);
-            if (!playSound) {
-                c2PreviewPlayer.setVolume(0, 0);
-            }
-            c2PreviewPlayer.setLooping(true);
-            try {
-                c2PreviewPlayer.setOnPreparedListener(mp -> {
-                    try {
-                        mp.start();
-                    } catch (Throwable t) {
-                        XposedBridge.log(TAG + " [c2player] " + t);
-                    }
-                });
-                setPlayerDataSource(c2PreviewPlayer, source);
-                c2PreviewPlayer.prepare();
-            } catch (Exception e) {
-                XposedBridge.log(TAG + " [c2player][" + c2PreviewSurface.toString() + "]" + e);
+            c2PreviewPlayer = null;
+            stopImageRenderer(c2PreviewImageRenderer);
+            c2PreviewImageRenderer = null;
+            if (imagePreview) {
+                c2PreviewImageRenderer = startImageRenderer(c2PreviewSurface);
+            } else {
+                c2PreviewPlayer = new MediaPlayer();
+                c2PreviewPlayer.setSurface(c2PreviewSurface);
+                if (!playSound) {
+                    c2PreviewPlayer.setVolume(0, 0);
+                }
+                c2PreviewPlayer.setLooping(true);
+                try {
+                    c2PreviewPlayer.setOnPreparedListener(mp -> {
+                        try {
+                            mp.start();
+                        } catch (Throwable t) {
+                            XposedBridge.log(TAG + " [c2player] " + t);
+                        }
+                    });
+                    setPlayerDataSource(c2PreviewPlayer, source);
+                    c2PreviewPlayer.prepare();
+                } catch (Exception e) {
+                    XposedBridge.log(TAG + " [c2player][" + c2PreviewSurface.toString() + "]" + e);
+                }
             }
         }
 
         if (c2PreviewSurface2 != null) {
             releasePlayer(c2PreviewPlayer2);
-            c2PreviewPlayer2 = new MediaPlayer();
-            c2PreviewPlayer2.setSurface(c2PreviewSurface2);
-            if (!playSound) {
-                c2PreviewPlayer2.setVolume(0, 0);
-            }
-            c2PreviewPlayer2.setLooping(true);
-            try {
-                c2PreviewPlayer2.setOnPreparedListener(mp -> {
-                    try {
-                        mp.start();
-                    } catch (Throwable t) {
-                        XposedBridge.log(TAG + " [c2player1] " + t);
-                    }
-                });
-                setPlayerDataSource(c2PreviewPlayer2, source);
-                c2PreviewPlayer2.prepare();
-            } catch (Exception e) {
-                XposedBridge.log(TAG + " [c2player1]" + "[ " + c2PreviewSurface2.toString() + "]" + e);
+            c2PreviewPlayer2 = null;
+            stopImageRenderer(c2PreviewImageRenderer2);
+            c2PreviewImageRenderer2 = null;
+            if (imagePreview) {
+                c2PreviewImageRenderer2 = startImageRenderer(c2PreviewSurface2);
+            } else {
+                c2PreviewPlayer2 = new MediaPlayer();
+                c2PreviewPlayer2.setSurface(c2PreviewSurface2);
+                if (!playSound) {
+                    c2PreviewPlayer2.setVolume(0, 0);
+                }
+                c2PreviewPlayer2.setLooping(true);
+                try {
+                    c2PreviewPlayer2.setOnPreparedListener(mp -> {
+                        try {
+                            mp.start();
+                        } catch (Throwable t) {
+                            XposedBridge.log(TAG + " [c2player1] " + t);
+                        }
+                    });
+                    setPlayerDataSource(c2PreviewPlayer2, source);
+                    c2PreviewPlayer2.prepare();
+                } catch (Exception e) {
+                    XposedBridge.log(TAG + " [c2player1]" + "[ " + c2PreviewSurface2.toString() + "]" + e);
+                }
             }
         }
         XposedBridge.log(TAG + " Camera2处理过程完全执行");
@@ -1264,6 +2038,10 @@ public class HookMain implements IXposedHookLoadPackage {
                 c2PreviewPlayer = null;
                 releasePlayer(c2PreviewPlayer2);
                 c2PreviewPlayer2 = null;
+                stopImageRenderer(c2PreviewImageRenderer);
+                c2PreviewImageRenderer = null;
+                stopImageRenderer(c2PreviewImageRenderer2);
+                c2PreviewImageRenderer2 = null;
                 stopDecoder(c2ReaderDecoder1);
                 c2ReaderDecoder1 = null;
                 stopDecoder(c2ReaderDecoder);
@@ -1280,7 +2058,7 @@ public class HookMain implements IXposedHookLoadPackage {
                 if (hasConfig("disable.jpg")) {
                     return;
                 }
-                if (!hasConfig("virtual.mp4")) {
+                if (!hasConfig("virtual.mp4") && !isImagePreviewEnabled()) {
                     showToastIfAllowed(msgMissingVideo(videoPath));
                     return;
                 }
@@ -1306,10 +2084,59 @@ public class HookMain implements IXposedHookLoadPackage {
     }
 
     @SuppressLint("NewApi")
+    private static boolean isFakeableReaderFormat(int format) {
+        return format == ImageFormat.JPEG || format == ImageFormat.YUV_420_888 || format == ImageFormat.NV21;
+    }
+
+    private boolean isFakeableReaderSurface(Surface s) {
+        ReaderSpec spec = s != null ? readerSurfaceSpecs.get(s) : null;
+        return spec != null && isFakeableReaderFormat(spec.format);
+    }
+
+    private List<OutputConfiguration> buildFakeOutputConfigurations(List<OutputConfiguration> originals) {
+        List<OutputConfiguration> result = new ArrayList<>();
+        result.add(new OutputConfiguration(c2VirtualSurface));
+        if (originals != null) {
+            for (OutputConfiguration oc : originals) {
+                try {
+                    Surface s = oc != null ? oc.getSurface() : null;
+                    if (s != null && isFakeableReaderSurface(s)) {
+                        boolean dup = false;
+                        for (OutputConfiguration r : result) {
+                            if (r.getSurface() != null && r.getSurface().equals(s)) {
+                                dup = true;
+                                break;
+                            }
+                        }
+                        if (!dup) {
+                            result.add(oc);
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        return result;
+    }
+
+    private List<Surface> buildFakeSurfaces(List<Surface> originals) {
+        List<Surface> result = new ArrayList<>();
+        result.add(c2VirtualSurface);
+        if (originals != null) {
+            for (Surface s : originals) {
+                if (s != null && isFakeableReaderSurface(s) && !result.contains(s)) {
+                    result.add(s);
+                }
+            }
+        }
+        return result;
+    }
+
     private void hookCameraDeviceClass(Class<?> deviceClass) {
         if (!hookedDeviceClasses.add(deviceClass)) {
             return;
         }
+
 
         tryHook(deviceClass, "createCaptureSession", java.util.List.class, CameraCaptureSession.StateCallback.class, Handler.class, new XC_MethodHook() {
             @Override
@@ -1318,7 +2145,9 @@ public class HookMain implements IXposedHookLoadPackage {
                     return;
                 }
                 XposedBridge.log(TAG + " createCaptureSession创建捕获，原始:" + param.args[0].toString() + "虚拟：" + c2VirtualSurface.toString());
-                param.args[0] = Collections.singletonList(c2VirtualSurface);
+                @SuppressWarnings("unchecked")
+                List<Surface> originals = (List<Surface>) param.args[0];
+                param.args[0] = buildFakeSurfaces(originals);
                 if (param.args[1] != null) {
                     process_camera2Session_callback((CameraCaptureSession.StateCallback) param.args[1]);
                 }
@@ -1333,7 +2162,9 @@ public class HookMain implements IXposedHookLoadPackage {
                             return;
                         }
                         fakeOutputConfiguration = new OutputConfiguration(c2VirtualSurface);
-                        param.args[0] = Collections.singletonList(fakeOutputConfiguration);
+                        @SuppressWarnings("unchecked")
+                        List<OutputConfiguration> originals = (List<OutputConfiguration>) param.args[0];
+                        param.args[0] = buildFakeOutputConfigurations(originals);
                         XposedBridge.log(TAG + " 执行了createCaptureSessionByOutputConfigurations-144777");
                         if (param.args[1] != null) {
                             process_camera2Session_callback((CameraCaptureSession.StateCallback) param.args[1]);
@@ -1348,7 +2179,9 @@ public class HookMain implements IXposedHookLoadPackage {
                         if (param.args[0] == null || c2VirtualSurface == null) {
                             return;
                         }
-                        param.args[0] = Collections.singletonList(c2VirtualSurface);
+                        @SuppressWarnings("unchecked")
+                        List<Surface> originals = (List<Surface>) param.args[0];
+                        param.args[0] = buildFakeSurfaces(originals);
                         XposedBridge.log(TAG + " 执行了 createConstrainedHighSpeedCaptureSession -5484987");
                         if (param.args[1] != null) {
                             process_camera2Session_callback((CameraCaptureSession.StateCallback) param.args[1]);
@@ -1363,7 +2196,9 @@ public class HookMain implements IXposedHookLoadPackage {
                         if (param.args[1] == null || c2VirtualSurface == null) {
                             return;
                         }
-                        param.args[1] = Collections.singletonList(c2VirtualSurface);
+                        @SuppressWarnings("unchecked")
+                        List<Surface> originals = (List<Surface>) param.args[1];
+                        param.args[1] = buildFakeSurfaces(originals);
                         XposedBridge.log(TAG + " 执行了 createReprocessableCaptureSession ");
                         if (param.args[2] != null) {
                             process_camera2Session_callback((CameraCaptureSession.StateCallback) param.args[2]);
@@ -1379,7 +2214,9 @@ public class HookMain implements IXposedHookLoadPackage {
                             return;
                         }
                         fakeOutputConfiguration = new OutputConfiguration(c2VirtualSurface);
-                        param.args[1] = Collections.singletonList(fakeOutputConfiguration);
+                        @SuppressWarnings("unchecked")
+                        List<OutputConfiguration> originals = (List<OutputConfiguration>) param.args[1];
+                        param.args[1] = buildFakeOutputConfigurations(originals);
                         XposedBridge.log(TAG + " 执行了 createReprocessableCaptureSessionByConfigurations");
                         if (param.args[2] != null) {
                             process_camera2Session_callback((CameraCaptureSession.StateCallback) param.args[2]);
@@ -1394,11 +2231,13 @@ public class HookMain implements IXposedHookLoadPackage {
                     if (param.args[0] == null || c2VirtualSurface == null) {
                         return;
                     }
-                    XposedBridge.log(TAG + " 执行了 createCaptureSession -5484987");
+                    XposedBridge.log(TAG + " 执行了 createCaptureSession -5484987 surf=" + c2VirtualSurface);
                     originalSessionConfiguration = (SessionConfiguration) param.args[0];
                     fakeOutputConfiguration = new OutputConfiguration(c2VirtualSurface);
+                    List<OutputConfiguration> fakeOutputs = buildFakeOutputConfigurations(
+                            originalSessionConfiguration.getOutputConfigurations());
                     fakeSessionConfiguration = new SessionConfiguration(originalSessionConfiguration.getSessionType(),
-                            Collections.singletonList(fakeOutputConfiguration),
+                            fakeOutputs,
                             originalSessionConfiguration.getExecutor(),
                             originalSessionConfiguration.getStateCallback());
                     InputConfiguration inputConfig = originalSessionConfiguration.getInputConfiguration();
@@ -1511,7 +2350,7 @@ public class HookMain implements IXposedHookLoadPackage {
         if (param.args[0] == null) {
             return;
         }
-        if (!hasConfig("disable.jpg") && !hasConfig("virtual.mp4")) {
+        if (!hasConfig("disable.jpg") && !hasConfig("virtual.mp4") && !isImagePreviewEnabled()) {
             showToastIfAllowed(msgMissingVideo(videoPath));
         }
         Class<?> preview_cb_class = param.args[0].getClass();
@@ -1522,7 +2361,7 @@ public class HookMain implements IXposedHookLoadPackage {
             @Override
             protected void beforeHookedMethod(MethodHookParam paramd) {
                 try {
-                    if (hasConfig("disable.jpg") || !hasConfig("virtual.mp4")) {
+                    if (hasConfig("disable.jpg") || (!hasConfig("virtual.mp4") && !isImagePreviewEnabled())) {
                         return;
                     }
                     Camera localcam = (Camera) paramd.args[1];
@@ -1531,7 +2370,7 @@ public class HookMain implements IXposedHookLoadPackage {
                         return;
                     }
                     if (localcam.equals(c1FrameCallbackCamera)) {
-                        byte[] frame = waitForFrame(1000);
+                        byte[] frame = isImagePreviewEnabled() ? imagePreviewFrame() : waitForFrame(1000);
                         if (frame != null) {
                             System.arraycopy(frame, 0, target, 0, Math.min(frame.length, target.length));
                         }
@@ -1547,7 +2386,14 @@ public class HookMain implements IXposedHookLoadPackage {
                     int frame_Rate = parameters != null ? parameters.getPreviewFrameRate() : 0;
                     XposedBridge.log(TAG + " 帧预览回调初始化：宽：" + previewWidth + " 高：" + previewHeight + " 帧率：" + frame_Rate);
                     showToastIfAllowed(msgPreview(previewWidth, previewHeight));
-                    if (hasConfig("disable.jpg") || !hasConfig("virtual.mp4")) {
+                    if (hasConfig("disable.jpg") || (!hasConfig("virtual.mp4") && !isImagePreviewEnabled())) {
+                        return;
+                    }
+                    if (isImagePreviewEnabled()) {
+                        byte[] imageFrame = imagePreviewFrame();
+                        if (imageFrame != null) {
+                            System.arraycopy(imageFrame, 0, target, 0, Math.min(imageFrame.length, target.length));
+                        }
                         return;
                     }
                     VideoSource source = resolveVideoSource();

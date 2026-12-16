@@ -27,6 +27,8 @@
 - 用循环播放的 `virtual.mp4` 替换实时预览（Camera1 Surface 与 Camera2 会话）
 - 用 `1000.bmp` 替换 JPEG/YUV 拍照回调
 - 应用内提供 **选择替换视频** / **选择替换照片** 按钮，自动把所选媒体复制到 `DCIM/Camera1` 并命名为正确文件名，无需手动管理文件
+- 可选择相机预览显示的内容：替换视频（`virtual.mp4`，默认）或替换照片（`1000.bmp`），对应开关“相机预览显示替换照片”（`preview_image.jpg`）
+- 支持 Camera2 拍照与 CameraX / 需要真实 JPEG 流的 HAL：替换图片直接写入应用真实 ImageReader 缓冲区
 - 配置界面开关：播放视频声音、强制每个应用使用私有目录、关闭提示消息
 - 适配分区存储 / 新版 Android：公共目录不可读时自动回退到目标应用的私有目录
 - 只读、防路径穿越的媒体 ContentProvider（`com.fgcam.files`），供没有直接存储权限的目标应用读取
@@ -81,6 +83,7 @@ FG Cam 配置界面有两个按钮：
 | --- | --- |
 | `virtual.mp4` | 替换视频（必需）。分辨率应与模块 Toast/日志报告的一致。 |
 | `1000.bmp` | 替换照片（可选）。分辨率与模块报告的拍照分辨率一致。 |
+| `preview_image.jpg` | 相机预览显示替换照片 `1000.bmp`（而不是播放 `virtual.mp4`）。 |
 | `no-silent.jpg` | 播放替换视频的声音（默认静音）。 |
 | `private_dir.jpg` | 强制每个应用使用私有目录 `Android/data/<包名>/files/Camera1/`（可为各应用分配不同视频）。 |
 | `no_toast.jpg` | 关闭模块提示消息。 |

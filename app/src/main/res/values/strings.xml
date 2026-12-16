@@ -31,4 +31,5 @@
     <string name="copy_to_app_done">Opening %1$s and copying the media</string>
     <string name="copy_to_app_failed">Could not open %1$s</string>
     <string name="copy_to_app_no_apps">No launchable apps found</string>
+    <string name="switch6">Show the replacement photo in the camera preview (preview_image.jpg)</string>
 </resources>

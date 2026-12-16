@@ -30,4 +30,5 @@
     <string name="copy_to_app_done">正在開啟 %1$s 並複製素材</string>
     <string name="copy_to_app_failed">無法開啟 %1$s</string>
     <string name="copy_to_app_no_apps">找不到可啟動的應用程式</string>
+    <string name="switch6">相機預覽顯示替換照片（preview_image.jpg）</string>
 </resources>

@@ -31,4 +31,5 @@
     <string name="copy_to_app_done">正在打开 %1$s 并复制素材</string>
     <string name="copy_to_app_failed">无法打开 %1$s</string>
     <string name="copy_to_app_no_apps">未找到可启动的应用</string>
+    <string name="switch6">相机预览显示替换照片（preview_image.jpg）</string>
 </resources>

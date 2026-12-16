@@ -56,6 +56,7 @@ public class MainActivity extends Activity {
     private Switch playSoundSwitch;
     private Switch forcePrivateDirSwitch;
     private Switch disableToastSwitch;
+    private Switch imagePreviewSwitch;
     private TextView configHintView;
     private View configSection;
     private Button grantAccessButton;
@@ -88,6 +89,7 @@ public class MainActivity extends Activity {
         playSoundSwitch = findViewById(R.id.switch3);
         forcePrivateDirSwitch = findViewById(R.id.switch4);
         disableToastSwitch = findViewById(R.id.switch5);
+        imagePreviewSwitch = findViewById(R.id.switch6);
         configHintView = findViewById(R.id.config_hint);
         configSection = findViewById(R.id.config_section);
         grantAccessButton = findViewById(R.id.grant_access);
@@ -107,6 +109,7 @@ public class MainActivity extends Activity {
         bindSwitch(playSoundSwitch, "no-silent.jpg");
         bindSwitch(forcePrivateDirSwitch, "private_dir.jpg");
         bindSwitch(disableToastSwitch, "no_toast.jpg");
+        bindSwitch(imagePreviewSwitch, "preview_image.jpg");
     }
 
     @Override
@@ -214,6 +217,12 @@ public class MainActivity extends Activity {
             Toast.makeText(this, getString(R.string.copy_to_app_failed, label), Toast.LENGTH_LONG).show();
             return;
         }
+        String[] markers = {"no-silent.jpg", "private_dir.jpg", "no_toast.jpg",
+                "preview_image.jpg", "disable.jpg", "force_show.jpg"};
+        Map<String, Boolean> markerState = new java.util.LinkedHashMap<>();
+        for (String marker : markers) {
+            markerState.put(marker, controlFile(marker).exists());
+        }
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
         launch.putExtra("com.fgcam.push", true);
         if (hasVideo) {
@@ -226,6 +235,9 @@ public class MainActivity extends Activity {
             grantUriPermission(packageName, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
             launch.putExtra("com.fgcam.push.photo", uri.toString());
         }
+        for (Map.Entry<String, Boolean> entry : markerState.entrySet()) {
+            launch.putExtra("com.fgcam.push.marker." + entry.getKey(), entry.getValue());
+        }
         try {
             Intent push = new Intent("com.fgcam.action.PUSH_MEDIA");
             push.setPackage(packageName);
@@ -237,6 +249,9 @@ public class MainActivity extends Activity {
             if (hasPhoto) {
                 push.putExtra("com.fgcam.push.photo",
                         "content://" + FgcamProvider.AUTHORITY + "/" + PHOTO_NAME);
+            }
+            for (Map.Entry<String, Boolean> entry : markerState.entrySet()) {
+                push.putExtra("com.fgcam.push.marker." + entry.getKey(), entry.getValue());
             }
             sendBroadcast(push);
             startActivity(launch);
@@ -500,6 +515,7 @@ public class MainActivity extends Activity {
         setSwitchSilently(playSoundSwitch, controlFile("no-silent.jpg").exists());
         setSwitchSilently(forcePrivateDirSwitch, controlFile("private_dir.jpg").exists());
         setSwitchSilently(disableToastSwitch, controlFile("no_toast.jpg").exists());
+        setSwitchSilently(imagePreviewSwitch, controlFile("preview_image.jpg").exists());
 
         updateMediaStatus(videoStatusView, VIDEO_NAME, R.string.video_status, granted);
         updateMediaStatus(photoStatusView, PHOTO_NAME, R.string.photo_status, granted);

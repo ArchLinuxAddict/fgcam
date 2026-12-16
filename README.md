@@ -27,6 +27,8 @@ Not every camera app can be hooked. The stock system camera and apps using nativ
 - Replaces the live preview (Camera1 surfaces and Camera2 sessions) with a looping `virtual.mp4`
 - Replaces JPEG/YUV photo callbacks with `1000.bmp`
 - In-app **Select replacement video** / **Select replacement photo** pickers copy your chosen media into `DCIM/Camera1` with correct names, no manual file management needed
+- Choose what the camera preview shows: the replacement video (`virtual.mp4`, default) or the replacement photo (`1000.bmp`), via the **Show the replacement photo in the camera preview** switch (`preview_image.jpg`)
+- Camera2 still capture works with CameraX and HALs that require real JPEG streams: replacement images are written in place into the app's real ImageReader buffers
 - Configuration screen with switches for video audio, per-app private directory and toast messages
 - Works on scoped storage / modern Android: automatically falls back to the target app's private directory when the public directory is unreadable
 - Read-only, path-safe media content provider (`com.fgcam.files`) for target apps without direct storage permission
@@ -81,6 +83,7 @@ Besides the app switches, all settings are plain marker files in `/sdcard/DCIM/C
 | --- | --- |
 | `virtual.mp4` | The replacement video. Required; resolution should match the resolution reported by the module's toast/log. |
 | `1000.bmp` | The replacement photo. Optional; matches the photo resolution reported by the module. |
+| `preview_image.jpg` | Show the replacement photo (`1000.bmp`) in the camera preview instead of playing `virtual.mp4`. |
 | `no-silent.jpg` | Play the video's audio (by default the replacement is silent). |
 | `private_dir.jpg` | Force every app to use its private directory `Android/data/<package>/files/Camera1/` (for per-app videos). |
 | `no_toast.jpg` | Disable module toast messages. |
