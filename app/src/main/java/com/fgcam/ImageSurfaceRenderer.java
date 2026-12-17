@@ -39,12 +39,18 @@ class ImageSurfaceRenderer {
 
     private final Surface surface;
     private final Bitmap bitmap;
+    private final boolean mirror;
     private volatile boolean running;
     private Thread thread;
 
     ImageSurfaceRenderer(Surface surface, Bitmap bitmap) {
+        this(surface, bitmap, false);
+    }
+
+    ImageSurfaceRenderer(Surface surface, Bitmap bitmap, boolean mirror) {
         this.surface = surface;
         this.bitmap = bitmap;
+        this.mirror = mirror;
     }
 
     void start() {
@@ -144,7 +150,7 @@ class ImageSurfaceRenderer {
                 GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures[0]);
                 GLES20.glUniform1i(uTex, 0);
 
-                float[] quad = buildQuad(width, height, bitmap.getWidth(), bitmap.getHeight());
+                float[] quad = buildQuad(width, height, bitmap.getWidth(), bitmap.getHeight(), mirror);
                 FloatBuffer buffer = ByteBuffer.allocateDirect(quad.length * 4)
                         .order(ByteOrder.nativeOrder()).asFloatBuffer();
                 buffer.put(quad).position(0);
@@ -194,8 +200,12 @@ class ImageSurfaceRenderer {
         }
     }
 
-    /** Aspect-fit the bitmap into the surface (centered, black letterbox). */
     static float[] buildQuad(int surfaceWidth, int surfaceHeight, int bitmapWidth, int bitmapHeight) {
+        return buildQuad(surfaceWidth, surfaceHeight, bitmapWidth, bitmapHeight, false);
+    }
+
+    /** Aspect-fit the bitmap into the surface (centered, black letterbox), optional horizontal mirror. */
+    static float[] buildQuad(int surfaceWidth, int surfaceHeight, int bitmapWidth, int bitmapHeight, boolean mirror) {
         float surfaceAspect = surfaceWidth / (float) surfaceHeight;
         float bitmapAspect = bitmapWidth / (float) bitmapHeight;
         float sx = 1f;
@@ -207,11 +217,13 @@ class ImageSurfaceRenderer {
         }
         // x, y, u, v — triangle strip: bottom-left, bottom-right, top-left, top-right.
         // GLUtils.texImage2D stores the first bitmap row at v=0 (top of image).
+        float u0 = mirror ? 1f : 0f;
+        float u1 = mirror ? 0f : 1f;
         return new float[]{
-                -sx, -sy, 0f, 1f,
-                sx, -sy, 1f, 1f,
-                -sx, sy, 0f, 0f,
-                sx, sy, 1f, 0f
+                -sx, -sy, u0, 1f,
+                sx, -sy, u1, 1f,
+                -sx, sy, u0, 0f,
+                sx, sy, u1, 0f
         };
     }
 

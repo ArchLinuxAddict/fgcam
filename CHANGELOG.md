@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.4
+- Modern Material 3-style UI rework: card layout, setup status checklist, media cards with thumbnails, segmented Video/Photo preview control, settings rows with subtitles, icon buttons, version label, dark/dynamic-friendly palette
+- In-app full-screen media preview (video loop / image viewer) when tapping a media thumbnail
+- Per-app settings dialog: choose an app, see its private path, sync media & settings, or clear its private overrides (broadcast + module support)
+- Backup / restore configuration as a `.zip` via the system file picker (media + markers, whitelist-only import)
+- Help & LSPatch guide dialog with copyable patch command; Diagnostics dialog with paths, markers, mode, last target and copyable logcat command
+- Aspect-ratio hint when the selected video aspect is unusual
+- Front-camera mirror option (`mirror_front.jpg`): mirrors injected photos/YUV and image preview via detected camera facing (video preview is not mirrored)
+- Repo polish: CONTRIBUTING, issue/PR templates, Dependabot config
+
 ## 1.3
 - Intent camera mock: intercept `ACTION_IMAGE_CAPTURE` and deliver `1000.bmp` (EXTRA_OUTPUT or thumbnail); spoof `Intent.resolveActivity`; opt out with `no_intent_mock.jpg`
 - Shadow ImageReader/ImageWriter fallback when the real JPEG buffer is too small for any JPEG quality

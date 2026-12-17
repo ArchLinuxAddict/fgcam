@@ -1,10 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="fgcam_primary">#FF1A73E8</color>
-    <color name="fgcam_primary_dark">#FF1558B0</color>
-    <color name="fgcam_surface">#FFF7F9FC</color>
-    <color name="fgcam_surface_dark">#FF121417</color>
-    <color name="fgcam_on_surface">#FF121417</color>
-    <color name="fgcam_on_surface_dark">#FFE3E6EA</color>
+    <color name="fgcam_on_primary">#FFFFFFFF</color>
+    <color name="fgcam_primary_container">#FFD9E5FF</color>
+    <color name="fgcam_on_primary_container">#FF0B3D91</color>
+    <color name="fgcam_surface">#FFF4F6FA</color>
+    <color name="fgcam_surface_container">#FFFFFFFF</color>
+    <color name="fgcam_surface_variant">#FFE9EDF3</color>
+    <color name="fgcam_on_surface">#FF12161C</color>
+    <color name="fgcam_on_surface_variant">#FF5B6472</color>
+    <color name="fgcam_outline">#FFD5DBE5</color>
     <color name="fgcam_warning">#FFB3261E</color>
+    <color name="fgcam_warning_container">#FFFDECEA</color>
+    <color name="fgcam_on_warning_container">#FF7A1D16</color>
+    <color name="fgcam_success">#FF1E8E3E</color>
+    <color name="fgcam_success_container">#FFE3F4E8</color>
 </resources>

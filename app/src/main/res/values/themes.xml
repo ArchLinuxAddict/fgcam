@@ -2,13 +2,25 @@
 <resources>
     <style name="Theme.FGCam" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:colorPrimary">@color/fgcam_primary</item>
-        <item name="android:colorPrimaryDark">@color/fgcam_primary_dark</item>
+        <item name="android:colorPrimaryDark">@color/fgcam_surface</item>
         <item name="android:colorAccent">@color/fgcam_primary</item>
         <item name="android:colorControlActivated">@color/fgcam_primary</item>
         <item name="android:windowBackground">@color/fgcam_surface</item>
         <item name="android:textColorPrimary">@color/fgcam_on_surface</item>
-        <item name="android:textColorSecondary">@color/fgcam_on_surface</item>
+        <item name="android:textColorSecondary">@color/fgcam_on_surface_variant</item>
         <item name="android:statusBarColor">@color/fgcam_surface</item>
         <item name="android:navigationBarColor">@color/fgcam_surface</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:alertDialogTheme">@style/Theme.FGCam.Dialog</item>
+    </style>
+    <style name="Theme.FGCam.Dialog" parent="android:Theme.Material.Light.Dialog.Alert">
+        <item name="android:colorAccent">@color/fgcam_primary</item>
+        <item name="android:windowBackground">@color/fgcam_surface_container</item>
+        <item name="android:textColorPrimary">@color/fgcam_on_surface</item>
+    </style>
+    <style name="Theme.FGCam.Preview" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:statusBarColor">@android:color/black</item>
+        <item name="android:navigationBarColor">@android:color/black</item>
     </style>
 </resources>

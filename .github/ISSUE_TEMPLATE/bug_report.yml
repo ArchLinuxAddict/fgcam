@@ -1,0 +1,64 @@
+name: Bug report
+description: Report a problem with FG Cam
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please do **not** name specific third-party apps, companies or people. Describe the target generically (e.g. "a Camera2-based scanner app"). Remove personal data from logs and screenshots.
+  - type: input
+    id: version
+    attributes:
+      label: FG Cam version
+      placeholder: "1.4"
+    validations:
+      required: true
+  - type: input
+    id: android
+    attributes:
+      label: Android version
+      placeholder: "Android 16"
+    validations:
+      required: true
+  - type: dropdown
+    id: framework
+    attributes:
+      label: Framework
+      options:
+        - LSPosed
+        - Vector
+        - LSPatch
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: target
+    attributes:
+      label: Target app (generic description)
+      placeholder: "a CameraX-based camera app using Camera2 JPEG capture"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behaviour
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: "Output of `adb logcat -s VectorLegacyBridge` filtered for `【FG CAM】` (remove personal data)."
+      render: text

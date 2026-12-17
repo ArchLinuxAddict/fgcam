@@ -20,6 +20,7 @@ import android.hardware.Camera;
 import android.hardware.camera2.CameraCaptureSession;
 import android.hardware.camera2.CameraDevice;
 import android.hardware.camera2.CaptureFailure;
+import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CaptureRequest;
 import android.hardware.camera2.params.InputConfiguration;
 import android.hardware.camera2.params.OutputConfiguration;
@@ -128,6 +129,7 @@ public class HookMain implements IXposedHookLoadPackage {
     private static final String EXTRA_PUSH = "com.fgcam.push";
     private static final String EXTRA_PUSH_VIDEO = "com.fgcam.push.video";
     private static final String EXTRA_PUSH_PHOTO = "com.fgcam.push.photo";
+    private static final String EXTRA_PUSH_CLEAR = "com.fgcam.push.clear";
     private static final String ACTION_PUSH = "com.fgcam.action.PUSH_MEDIA";
     private static final long CONFIG_CACHE_MS = 500L;
 
@@ -161,6 +163,7 @@ public class HookMain implements IXposedHookLoadPackage {
     private final Map<String, CachedBytes> fakeBytesCache = new ConcurrentHashMap<>();
     private final Map<String, CachedJpegList> jpegCache = new ConcurrentHashMap<>();
     private String perAppDirPath;
+    private volatile boolean frontCameraActive = false;
     private final Set<String> loggedOnce = ConcurrentHashMap.newKeySet();
     private final Set<ImageReader> shadowReaders = Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<ImageReader, Boolean>()));
     private final Map<String, ShadowPair> shadowPairCache = new ConcurrentHashMap<>();
@@ -466,6 +469,12 @@ public class HookMain implements IXposedHookLoadPackage {
                 : "FG Cam: preview " + width + "x" + height + "\nMatch virtual.mp4 to this resolution";
     }
 
+    private static String msgOverridesCleared() {
+        return isChineseLocale()
+                ? "FG Cam：已清除应用私有覆盖"
+                : "FG Cam: private overrides cleared";
+    }
+
     private static String msgMediaReceived() {
         return isChineseLocale()
                 ? "FG Cam：已接收素材并保存到应用私有目录"
@@ -510,6 +519,44 @@ public class HookMain implements IXposedHookLoadPackage {
         } catch (Throwable t) {
             XposedBridge.log(TAG + " [toast] " + t);
         }
+    }
+
+    private boolean isFrontMirrorActive() {
+        return frontCameraActive && hasConfig("mirror_front.jpg");
+    }
+
+    private static Bitmap mirrorBitmap(Bitmap source) {
+        if (source == null) {
+            return null;
+        }
+        android.graphics.Matrix matrix = new android.graphics.Matrix();
+        matrix.setScale(-1f, 1f);
+        return Bitmap.createBitmap(source, 0, 0, source.getWidth(), source.getHeight(), matrix, true);
+    }
+
+    private static byte[] mirrorNv21(byte[] nv21, int width, int height) {
+        if (nv21 == null || width <= 0 || height <= 0) {
+            return null;
+        }
+        byte[] out = new byte[nv21.length];
+        for (int row = 0; row < height; row++) {
+            int base = row * width;
+            for (int col = 0; col < width; col++) {
+                out[base + col] = nv21[base + width - 1 - col];
+            }
+        }
+        int ySize = width * height;
+        int cWidth = width / 2;
+        int cHeight = height / 2;
+        for (int row = 0; row < cHeight && ySize + (row + 1) * cWidth * 2 <= nv21.length; row++) {
+            int base = ySize + row * cWidth * 2;
+            for (int col = 0; col < cWidth; col++) {
+                int src = base + (cWidth - 1 - col) * 2;
+                out[base + col * 2] = nv21[src];
+                out[base + col * 2 + 1] = nv21[src + 1];
+            }
+        }
+        return out;
     }
 
     private static boolean isCameraCaptureAction(String action) {
@@ -676,7 +723,7 @@ public class HookMain implements IXposedHookLoadPackage {
                 bmp = scaleBitmap(bmp, Math.max(1, Math.round(bmp.getWidth() * factor)),
                         Math.max(1, Math.round(bmp.getHeight() * factor)));
             }
-            ImageSurfaceRenderer renderer = new ImageSurfaceRenderer(surface, bmp);
+            ImageSurfaceRenderer renderer = new ImageSurfaceRenderer(surface, bmp, isFrontMirrorActive());
             renderer.start();
             XposedBridge.log(TAG + " [image-preview] renderer started " + surface);
             return renderer;
@@ -804,6 +851,27 @@ public class HookMain implements IXposedHookLoadPackage {
                 param.args[0] = c1FakeSurfaceTexture;
             }
         });
+
+        try {
+            XposedBridge.hookAllMethods(android.hardware.Camera.class, "open", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    try {
+                        if (param.args != null && param.args.length == 1 && param.args[0] instanceof Integer) {
+                            android.hardware.Camera.CameraInfo info = new android.hardware.Camera.CameraInfo();
+                            android.hardware.Camera.getCameraInfo((Integer) param.args[0], info);
+                            frontCameraActive = info.facing == android.hardware.Camera.CameraInfo.CAMERA_FACING_FRONT;
+                        } else {
+                            frontCameraActive = false;
+                        }
+                    } catch (Throwable ignored) {
+                        frontCameraActive = false;
+                    }
+                }
+            });
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + " [hook-skip] Camera.open: " + t);
+        }
 
         tryHook("android.hardware.camera2.CameraManager", lpparam.classLoader, "openCamera",
                 String.class, CameraDevice.StateCallback.class, Handler.class, new XC_MethodHook() {
@@ -1621,7 +1689,8 @@ public class HookMain implements IXposedHookLoadPackage {
      * {@code capacity} bytes. Images are cached per size and regenerated when the source changes.
      */
     private byte[] getCachedJpegFitting(int width, int height, long stamp, int capacity) {
-        String key = "jpeg:" + width + "x" + height;
+        boolean mirror = isFrontMirrorActive();
+        String key = (mirror ? "mjpeg:" : "jpeg:") + width + "x" + height;
         CachedJpegList cached = jpegCache.get(key);
         boolean fits = false;
         if (cached != null && cached.sourceStamp == stamp) {
@@ -1638,6 +1707,9 @@ public class HookMain implements IXposedHookLoadPackage {
                 return null;
             }
             Bitmap scaled = scaleBitmap(pict, width, height);
+            if (mirror) {
+                scaled = mirrorBitmap(scaled);
+            }
             java.util.List<byte[]> candidates = new ArrayList<>();
             for (int quality : JPEG_QUALITIES) {
                 ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -1664,7 +1736,8 @@ public class HookMain implements IXposedHookLoadPackage {
     }
 
     private byte[] getCachedJpeg(int width, int height, long stamp) {
-        String key = "jpeg:" + width + "x" + height;
+        boolean mirror = isFrontMirrorActive();
+        String key = (mirror ? "mjpeg:" : "jpeg:") + width + "x" + height;
         CachedJpegList cached = jpegCache.get(key);
         if (cached == null || cached.sourceStamp != stamp) {
             Bitmap pict = getBMP("1000.bmp");
@@ -1672,6 +1745,9 @@ public class HookMain implements IXposedHookLoadPackage {
                 return null;
             }
             pict = scaleBitmap(pict, width, height);
+            if (mirror) {
+                pict = mirrorBitmap(pict);
+            }
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             pict.compress(Bitmap.CompressFormat.JPEG, 100, out);
             cached = new CachedJpegList(Collections.singletonList(out.toByteArray()), stamp);
@@ -1681,13 +1757,17 @@ public class HookMain implements IXposedHookLoadPackage {
     }
 
     private byte[] getCachedYuv(int width, int height, long stamp) {
-        String key = "yuv:" + width + "x" + height;
+        boolean mirror = isFrontMirrorActive();
+        String key = (mirror ? "myuv:" : "yuv:") + width + "x" + height;
         CachedBytes cached = fakeBytesCache.get(key);
         if (cached == null || cached.sourceStamp != stamp) {
             Bitmap pict = getBMP("1000.bmp");
             byte[] yuv;
             if (pict != null) {
                 pict = scaleBitmap(pict, width, height);
+                if (mirror) {
+                    pict = mirrorBitmap(pict);
+                }
                 yuv = getYUVByBitmap(pict);
             } else {
                 yuv = new byte[width * height * 3 / 2];
@@ -2037,12 +2117,30 @@ public class HookMain implements IXposedHookLoadPackage {
                 //noinspection ResultOfMethodCallIgnored
                 cameraDir.mkdirs();
             }
+            if (intent.getBooleanExtra(EXTRA_PUSH_CLEAR, false)) {
+                boolean cleared = false;
+                String[] clearNames = {"virtual.mp4", "1000.bmp", "no-silent.jpg", "private_dir.jpg",
+                        "no_toast.jpg", "preview_image.jpg", "mirror_front.jpg", "disable.jpg", "force_show.jpg", "has_shown"};
+                for (String n : clearNames) {
+                    File f = new File(cameraDir, n);
+                    if (f.exists()) {
+                        //noinspection ResultOfMethodCallIgnored
+                        f.delete();
+                        cleared = true;
+                    }
+                }
+                XposedBridge.log(TAG + " cleared private overrides: " + cameraDir + " changed=" + cleared);
+                fileCache.clear();
+                shownToasts.remove(msgOverridesCleared());
+                showToastIfAllowed(msgOverridesCleared());
+                return;
+            }
             boolean any = false;
             any |= copyUriToFile(ctx, intent.getStringExtra(EXTRA_PUSH_VIDEO), new File(cameraDir, "virtual.mp4"));
             any |= copyUriToFile(ctx, intent.getStringExtra(EXTRA_PUSH_PHOTO), new File(cameraDir, "1000.bmp"));
             boolean markersChanged = false;
             String[] markers = {"no-silent.jpg", "private_dir.jpg", "no_toast.jpg",
-                    "preview_image.jpg", "disable.jpg", "force_show.jpg"};
+                    "preview_image.jpg", "mirror_front.jpg", "disable.jpg", "force_show.jpg"};
             for (String marker : markers) {
                 String key = "com.fgcam.push.marker." + marker;
                 if (!intent.hasExtra(key)) {
@@ -2128,9 +2226,22 @@ public class HookMain implements IXposedHookLoadPackage {
             showToastIfAllowed(msgMissingVideo(videoPath));
             return;
         }
+        try {
+            if (param.args[0] instanceof String && param.thisObject != null) {
+                Object manager = param.thisObject;
+                Object characteristics = XposedHelpers.callMethod(manager, "getCameraCharacteristics", param.args[0]);
+                if (characteristics instanceof CameraCharacteristics) {
+                    Integer facing = ((CameraCharacteristics) characteristics)
+                            .get(CameraCharacteristics.LENS_FACING);
+                    frontCameraActive = facing != null && facing == CameraCharacteristics.LENS_FACING_FRONT;
+                }
+            }
+        } catch (Throwable t) {
+            frontCameraActive = false;
+        }
         Class<?> callbackClass = callbackObj.getClass();
         c2StateCallbackClass = callbackClass;
-        XposedBridge.log(TAG + " 初始化相机，类：" + callbackClass);
+        XposedBridge.log(TAG + " 初始化相机，类：" + callbackClass + " front=" + frontCameraActive);
         firstBuild = true;
         process_camera2_init(callbackClass);
     }

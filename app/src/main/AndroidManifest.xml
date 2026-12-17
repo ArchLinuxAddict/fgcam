@@ -46,6 +46,11 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".PreviewActivity"
+            android:exported="false"
+            android:theme="@style/Theme.FGCam.Preview" />
+
         <provider
             android:name=".FgcamProvider"
             android:authorities="com.fgcam.files"

@@ -31,7 +31,8 @@ Not every camera app can be hooked. The stock system camera and apps using nativ
 - Camera2 still capture works with CameraX and HALs that require real JPEG streams: replacement images are written in place into the app's real ImageReader buffers, with a shadow ImageReader fallback when the real JPEG buffer is too small
 - **Intent camera mock**: apps that launch the system camera with `ACTION_IMAGE_CAPTURE` receive `1000.bmp` (written to `EXTRA_OUTPUT` or returned as thumbnail) instead of opening a real camera; disable with `no_intent_mock.jpg`
 - **Per-app overrides**: media and marker files placed in the target app's own `Android/data/<package>/files/Camera1/` take precedence; the **Copy media to another app's private folder** button syncs both media and switch states
-- Configuration screen shows selected video/photo resolution and size, has **Remove selected video and photo**, and auto-syncs switch changes to the last chosen app
+- Modern card-based configuration screen with setup checklist, media thumbnails, in-app video/photo preview, resolution and aspect hints, **Remove selected video and photo**, **Per-app settings**, **Backup / restore** (zip), Help/LSPatch guide and Diagnostics; switches auto-sync to the last chosen app
+- Front-camera mirror option (`mirror_front.jpg`) mirrors injected photos/YUV and image preview for the front camera
 - Configuration screen with switches for video audio, per-app private directory and toast messages
 - Works on scoped storage / modern Android: automatically falls back to the target app's private directory when the public directory is unreadable
 - Read-only, path-safe media content provider (`com.fgcam.files`) for target apps without direct storage permission
@@ -91,6 +92,7 @@ Besides the app switches, all settings are plain marker files in `/sdcard/DCIM/C
 | `private_dir.jpg` | Force every app to use its private directory `Android/data/<package>/files/Camera1/` (for per-app videos). |
 | `no_toast.jpg` | Disable module toast messages. |
 | `no_intent_mock.jpg` | Disable the `ACTION_IMAGE_CAPTURE` intent camera mock (let the system camera open normally). |
+| `mirror_front.jpg` | Mirror injected photos/YUV and image preview when the front camera is active. |
 | `disable.jpg` | Temporarily disable the module. |
 | `force_show.jpg` | Always show the directory-redirection message (shown once per app by default). |
 | `has_shown` | Internal marker written by the module into the private directory after the redirection toast is shown. |
