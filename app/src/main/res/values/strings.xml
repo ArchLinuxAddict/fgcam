@@ -32,4 +32,7 @@
     <string name="copy_to_app_failed">Could not open %1$s</string>
     <string name="copy_to_app_no_apps">No launchable apps found</string>
     <string name="switch6">Show the replacement photo in the camera preview (preview_image.jpg)</string>
+    <string name="clear_media">Remove selected video and photo</string>
+    <string name="clear_media_confirm">Delete virtual.mp4 and 1000.bmp from DCIM/Camera1?</string>
+    <string name="media_cleared">Selected media removed</string>
 </resources>

@@ -28,7 +28,10 @@ Not every camera app can be hooked. The stock system camera and apps using nativ
 - Replaces JPEG/YUV photo callbacks with `1000.bmp`
 - In-app **Select replacement video** / **Select replacement photo** pickers copy your chosen media into `DCIM/Camera1` with correct names, no manual file management needed
 - Choose what the camera preview shows: the replacement video (`virtual.mp4`, default) or the replacement photo (`1000.bmp`), via the **Show the replacement photo in the camera preview** switch (`preview_image.jpg`)
-- Camera2 still capture works with CameraX and HALs that require real JPEG streams: replacement images are written in place into the app's real ImageReader buffers
+- Camera2 still capture works with CameraX and HALs that require real JPEG streams: replacement images are written in place into the app's real ImageReader buffers, with an FHE-style shadow ImageReader fallback when the real JPEG buffer is too small
+- **Intent camera mock** (FHE Layer 1): apps that launch the system camera with `ACTION_IMAGE_CAPTURE` receive `1000.bmp` (written to `EXTRA_OUTPUT` or returned as thumbnail) instead of opening a real camera; disable with `no_intent_mock.jpg`
+- **Per-app overrides**: media and marker files placed in the target app's own `Android/data/<package>/files/Camera1/` take precedence; the **Copy media to another app's private folder** button syncs both media and switch states
+- Configuration screen shows selected video/photo resolution and size, has **Remove selected video and photo**, and auto-syncs switch changes to the last chosen app
 - Configuration screen with switches for video audio, per-app private directory and toast messages
 - Works on scoped storage / modern Android: automatically falls back to the target app's private directory when the public directory is unreadable
 - Read-only, path-safe media content provider (`com.fgcam.files`) for target apps without direct storage permission
@@ -87,6 +90,7 @@ Besides the app switches, all settings are plain marker files in `/sdcard/DCIM/C
 | `no-silent.jpg` | Play the video's audio (by default the replacement is silent). |
 | `private_dir.jpg` | Force every app to use its private directory `Android/data/<package>/files/Camera1/` (for per-app videos). |
 | `no_toast.jpg` | Disable module toast messages. |
+| `no_intent_mock.jpg` | Disable the `ACTION_IMAGE_CAPTURE` intent camera mock (let the system camera open normally). |
 | `disable.jpg` | Temporarily disable the module. |
 | `force_show.jpg` | Always show the directory-redirection message (shown once per app by default). |
 | `has_shown` | Internal marker written by the module into the private directory after the redirection toast is shown. |

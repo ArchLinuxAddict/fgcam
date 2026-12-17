@@ -195,7 +195,7 @@ class ImageSurfaceRenderer {
     }
 
     /** Aspect-fit the bitmap into the surface (centered, black letterbox). */
-    private static float[] buildQuad(int surfaceWidth, int surfaceHeight, int bitmapWidth, int bitmapHeight) {
+    static float[] buildQuad(int surfaceWidth, int surfaceHeight, int bitmapWidth, int bitmapHeight) {
         float surfaceAspect = surfaceWidth / (float) surfaceHeight;
         float bitmapAspect = bitmapWidth / (float) bitmapHeight;
         float sx = 1f;

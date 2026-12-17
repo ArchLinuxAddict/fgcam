@@ -8,7 +8,9 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.ImageFormat;
@@ -24,6 +26,7 @@ import android.hardware.camera2.params.OutputConfiguration;
 import android.hardware.camera2.params.SessionConfiguration;
 import android.media.Image;
 import android.media.ImageReader;
+import android.media.ImageWriter;
 import android.media.MediaPlayer;
 import android.net.Uri;
 import android.os.Build;
@@ -32,6 +35,7 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.provider.MediaStore;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.widget.Toast;
@@ -42,6 +46,7 @@ import java.io.FileOutputStream;
 import java.nio.ByteBuffer;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -155,6 +160,22 @@ public class HookMain implements IXposedHookLoadPackage {
     }
     private final Map<String, CachedBytes> fakeBytesCache = new ConcurrentHashMap<>();
     private final Map<String, CachedJpegList> jpegCache = new ConcurrentHashMap<>();
+    private String perAppDirPath;
+    private final Set<String> loggedOnce = ConcurrentHashMap.newKeySet();
+    private final Set<ImageReader> shadowReaders = Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<ImageReader, Boolean>()));
+    private final Map<String, ShadowPair> shadowPairCache = new ConcurrentHashMap<>();
+    private volatile boolean creatingShadowReader = false;
+    private final Map<String, ShadowPair> shadowRequests = new ConcurrentHashMap<>();
+
+    private static final class ShadowPair {
+        final ImageReader reader;
+        final ImageWriter writer;
+
+        ShadowPair(ImageReader reader, ImageWriter writer) {
+            this.reader = reader;
+            this.writer = writer;
+        }
+    }
     private ImageSurfaceRenderer c1HolderImageRenderer;
     private ImageSurfaceRenderer c1TextureImageRenderer;
     private ImageSurfaceRenderer c2PreviewImageRenderer;
@@ -378,12 +399,15 @@ public class HookMain implements IXposedHookLoadPackage {
         }
         boolean result = false;
         try {
+            if (perAppDirPath != null && new File(perAppDirPath, name).exists()) {
+                result = true;
+            }
             boolean localReadable = videoPath != null
                     && new File(videoPath, name).exists()
                     && (isPrivateDirMode() || targetCanReadPublic);
-            if (localReadable) {
+            if (!result && localReadable) {
                 result = true;
-            } else if (useProvider && !forcePrivateMode) {
+            } else if (!result && useProvider && !forcePrivateMode) {
                 result = providerHasFile(name);
             }
         } catch (Throwable t) {
@@ -488,6 +512,95 @@ public class HookMain implements IXposedHookLoadPackage {
         }
     }
 
+    private static boolean isCameraCaptureAction(String action) {
+        return MediaStore.ACTION_IMAGE_CAPTURE.equals(action)
+                || "android.media.action.IMAGE_CAPTURE_SECURE".equals(action);
+    }
+
+    private static ResolveInfo dummyCameraResolveInfo() {
+        ResolveInfo info = new ResolveInfo();
+        ActivityInfo ai = new ActivityInfo();
+        ai.packageName = MODULE_PACKAGE;
+        ai.name = "com.fgcam.MainActivity";
+        ai.exported = true;
+        info.activityInfo = ai;
+        return info;
+    }
+
+    /**
+     * FHE Layer 1 equivalent: intercept ACTION_IMAGE_CAPTURE launches and deliver 1000.bmp as
+     * the captured photo without opening the system camera app.
+     */
+    private boolean handleIntentCameraMock(android.app.Activity activity, Object[] args) {
+        if (activity == null || args == null) {
+            return false;
+        }
+        if (hasConfig("disable.jpg") || hasConfig("no_intent_mock.jpg")) {
+            return false;
+        }
+        Intent intent = null;
+        int requestCode = -1;
+        boolean requestCodeFound = false;
+        for (Object arg : args) {
+            if (arg instanceof Intent) {
+                intent = (Intent) arg;
+            } else if (!requestCodeFound && arg instanceof Integer) {
+                requestCode = (Integer) arg;
+                requestCodeFound = true;
+            }
+        }
+        if (intent == null || !requestCodeFound || !isCameraCaptureAction(intent.getAction())) {
+            return false;
+        }
+        Context ctx = activity.getApplicationContext();
+        if (ctx == null) {
+            ctx = activity;
+        }
+        initContextIfNeeded(ctx, currentPackageName);
+        Bitmap bmp = getBMP("1000.bmp");
+        if (bmp == null) {
+            return false;
+        }
+        Uri output = null;
+        try {
+            output = intent.getParcelableExtra(MediaStore.EXTRA_OUTPUT);
+        } catch (Throwable ignored) {
+        }
+        Intent resultData = new Intent();
+        if (output != null) {
+            try (OutputStream out = ctx.getContentResolver().openOutputStream(output, "w")) {
+                if (out == null) {
+                    return false;
+                }
+                bmp.compress(Bitmap.CompressFormat.JPEG, 95, out);
+                out.flush();
+            } catch (Throwable t) {
+                XposedBridge.log(TAG + " [intent-mock] output write failed: " + t);
+                return false;
+            }
+        } else {
+            Bitmap thumb = bmp;
+            int maxSide = Math.max(bmp.getWidth(), bmp.getHeight());
+            if (maxSide > 1024) {
+                float factor = 1024f / maxSide;
+                thumb = scaleBitmap(bmp, Math.max(1, Math.round(bmp.getWidth() * factor)),
+                        Math.max(1, Math.round(bmp.getHeight() * factor)));
+            }
+            resultData.putExtra("data", thumb);
+        }
+        final int finalRequestCode = requestCode;
+        final Intent finalResult = resultData;
+        XposedBridge.log(TAG + " [intent-mock] ACTION_IMAGE_CAPTURE mocked, output=" + output);
+        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+            try {
+                XposedHelpers.callMethod(activity, "onActivityResult", finalRequestCode, -1, finalResult);
+            } catch (Throwable t) {
+                XposedBridge.log(TAG + " [intent-mock-result] " + t);
+            }
+        }, 150);
+        return true;
+    }
+
     private void initContextIfNeeded(Context context, String packageName) {
         if (context == null || contextInitialized) {
             return;
@@ -498,6 +611,8 @@ public class HookMain implements IXposedHookLoadPackage {
         }
         appContext = appCtx;
         contextInitialized = true;
+        File appExt = appCtx.getExternalFilesDir(null);
+        perAppDirPath = appExt != null ? new File(appExt, "Camera1").getAbsolutePath() : null;
         registerPushReceiver(appCtx);
         fileCache.clear();
 
@@ -595,6 +710,12 @@ public class HookMain implements IXposedHookLoadPackage {
     private VideoSource resolveVideoSource() {
         if (!hasConfig("virtual.mp4")) {
             return null;
+        }
+        if (perAppDirPath != null) {
+            File perApp = new File(perAppDirPath, "virtual.mp4");
+            if (perApp.exists() && (isPrivateDirMode() || canReadFile(perApp))) {
+                return new VideoSource(perApp.getAbsolutePath(), null);
+            }
         }
         File local = new File(videoPath, "virtual.mp4");
         if (local.exists() && (isPrivateDirMode() || targetCanReadPublic)) {
@@ -825,6 +946,43 @@ public class HookMain implements IXposedHookLoadPackage {
                         }
                     }
                 });
+
+        try {
+            XposedBridge.hookAllMethods(android.app.Activity.class, "startActivityForResult", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    try {
+                        if (param.thisObject instanceof android.app.Activity
+                                && handleIntentCameraMock((android.app.Activity) param.thisObject, param.args)) {
+                            param.setResult(null);
+                        }
+                    } catch (Throwable t) {
+                        XposedBridge.log(TAG + " [intent-mock] " + t);
+                    }
+                }
+            });
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + " [hook-skip] Activity.startActivityForResult: " + t);
+        }
+
+        try {
+            XposedBridge.hookAllMethods(android.content.Intent.class, "resolveActivity", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    try {
+                        Intent intent = (Intent) param.thisObject;
+                        if (param.getResult() == null && intent != null
+                                && isCameraCaptureAction(intent.getAction())
+                                && !hasConfig("disable.jpg") && !hasConfig("no_intent_mock.jpg")) {
+                            param.setResult(dummyCameraResolveInfo());
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + " [hook-skip] Intent.resolveActivity: " + t);
+        }
 
         tryHook("android.app.Application", lpparam.classLoader, "attach", Context.class, new XC_MethodHook() {
             @Override
@@ -1098,6 +1256,9 @@ public class HookMain implements IXposedHookLoadPackage {
         XC_MethodHook acquireHook = new XC_MethodHook() {
             @Override
             protected void afterHookedMethod(MethodHookParam param) {
+                if (shadowReaders.contains(param.thisObject)) {
+                    return;
+                }
                 if (!hookedReaders.containsKey(param.thisObject)) {
                     return;
                 }
@@ -1106,9 +1267,17 @@ public class HookMain implements IXposedHookLoadPackage {
                 if (real instanceof Image) {
                     Image img = (Image) real;
                     ReaderSpec spec = hookedReaders.get(param.thisObject);
-                    if (injectIntoRealImage(img, spec)) {
-                        // The app gets the real Image object (real native buffer, real HAL state)
-                        // with our replacement content written into its plane buffers.
+                    Image result = injectImage(img, spec);
+                    if (result != null) {
+                        if (result != img) {
+                            try {
+                                img.close();
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                        // The app receives either the real Image with our content written in
+                        // place, or a shadow-reader image containing our JPEG.
+                        param.setResult(result);
                         return;
                     }
                     try {
@@ -1137,6 +1306,9 @@ public class HookMain implements IXposedHookLoadPackage {
     private class ImageReaderHook extends XC_MethodHook {
         @Override
         protected void beforeHookedMethod(MethodHookParam param) {
+            if (creatingShadowReader) {
+                return;
+            }
             int width = (int) param.args[0];
             int height = (int) param.args[1];
             int format = (int) param.args[2];
@@ -1150,6 +1322,12 @@ public class HookMain implements IXposedHookLoadPackage {
         @Override
         protected void afterHookedMethod(MethodHookParam param) {
             Object result = param.getResult();
+            if (creatingShadowReader) {
+                if (result instanceof ImageReader) {
+                    shadowReaders.add((ImageReader) result);
+                }
+                return;
+            }
             if (result instanceof ImageReader) {
                 ImageReader reader = (ImageReader) result;
                 int format = (int) param.args[2];
@@ -1527,12 +1705,16 @@ public class HookMain implements IXposedHookLoadPackage {
     /**
      * Ported from the Frida Hook Engine approach: keep the real Image returned by the camera
      * (so HAL state, buffer ownership and getters stay valid) and overwrite its plane buffers
-     * with the replacement JPEG/YUV data. Falls back to false when the buffer is too small.
+     * with the replacement JPEG/YUV data. When the real JPEG buffer is too small for any
+     * quality level, fall back to an FHE-style shadow ImageWriter/ImageReader image.
+     *
+     * @return the Image to hand back to the app (the real image, a shadow image, or null to
+     * let the caller fall back to the synthetic image)
      */
-    private boolean injectIntoRealImage(Image img, ReaderSpec spec) {
+    private Image injectImage(Image img, ReaderSpec spec) {
         try {
             if (img == null || hasConfig("disable.jpg") || hasConfig("no_fake_image.jpg")) {
-                return false;
+                return null;
             }
             int format = spec != null ? spec.format : img.getFormat();
             int width = spec != null ? spec.width : img.getWidth();
@@ -1540,15 +1722,18 @@ public class HookMain implements IXposedHookLoadPackage {
             long stamp = imageSourceStamp();
             Image.Plane[] planes = img.getPlanes();
             if (planes == null || planes.length == 0 || planes[0] == null) {
-                return false;
+                return null;
             }
             if (format == ImageFormat.JPEG) {
                 ByteBuffer buf = planes[0].getBuffer();
                 int capacity = buf.capacity();
                 byte[] jpeg = getCachedJpegFitting(width, height, stamp, capacity);
                 if (jpeg == null) {
-                    XposedBridge.log(TAG + " [inject-real] no jpeg fits: cap=" + capacity + " " + width + "x" + height);
-                    return false;
+                    Image shadow = acquireShadowJpegImage(width, height, stamp);
+                    if (shadow != null) {
+                        logOnce("shadow:" + width + "x" + height, TAG + " [inject-real] shadow reader used for " + width + "x" + height + " cap=" + capacity);
+                    }
+                    return shadow;
                 }
                 buf.clear();
                 buf.put(jpeg);
@@ -1569,13 +1754,16 @@ public class HookMain implements IXposedHookLoadPackage {
                     buf.putInt(jpeg.length);
                 }
                 buf.position(0);
-                return true;
+                logOnce("jpeg:" + width + "x" + height + ":" + capacity,
+                        TAG + " [inject-real] JPEG " + width + "x" + height + " jpeg=" + jpeg.length + " cap=" + capacity);
+                return img;
             }
             if (format == ImageFormat.YUV_420_888 && planes.length >= 3) {
                 byte[] yuv = getCachedYuv(width, height, stamp);
-                XposedBridge.log(TAG + " [inject-real] YUV " + width + "x" + height + " stride=" + planes[0].getRowStride() + "/" + planes[0].getPixelStride());
+                logOnce("yuv:" + width + "x" + height + ":" + planes[0].getRowStride() + ":" + planes[0].getPixelStride(),
+                        TAG + " [inject-real] YUV " + width + "x" + height + " stride=" + planes[0].getRowStride() + "/" + planes[0].getPixelStride());
                 if (yuv == null) {
-                    return false;
+                    return null;
                 }
                 int ySize = width * height;
                 int cWidth = Math.max(1, width / 2);
@@ -1591,13 +1779,13 @@ public class HookMain implements IXposedHookLoadPackage {
                         int off = row * width;
                         int pos = row * yRowStride;
                         if (pos + width > yBuf.capacity()) {
-                            return false;
+                            return null;
                         }
                         yBuf.position(pos);
                         yBuf.put(yuv, off, Math.min(width, ySize - off));
                     }
                 } else {
-                    return false;
+                    return null;
                 }
                 int uRowStride = uPlane.getRowStride();
                 int uPixelStride = uPlane.getPixelStride();
@@ -1637,18 +1825,72 @@ public class HookMain implements IXposedHookLoadPackage {
                         }
                     }
                 } else {
-                    return false;
+                    return null;
                 }
                 yBuf.position(0);
                 uBuf.position(0);
                 vBuf.position(0);
-                return true;
+                return img;
             }
-            XposedBridge.log(TAG + " [inject-real] unsupported format=" + format + " planes=" + planes.length + " " + width + "x" + height);
-            return false;
+            logOnce("unsupported:" + format + ":" + width + "x" + height,
+                    TAG + " [inject-real] unsupported format=" + format + " planes=" + planes.length + " " + width + "x" + height);
+            return null;
         } catch (Throwable t) {
             XposedBridge.log(TAG + " [inject-real-image] " + t);
-            return false;
+            return null;
+        }
+    }
+
+    private void logOnce(String key, String message) {
+        if (loggedOnce.add(key)) {
+            XposedBridge.log(message);
+        }
+    }
+
+    /**
+     * FHE-style shadow path: when the app's real JPEG ImageReader buffer is too small for the
+     * mock JPEG, write it into a shadow ImageReader/ImageWriter of the same size and return
+     * that image instead (the real image is closed by the caller).
+     */
+    private Image acquireShadowJpegImage(int width, int height, long stamp) {
+        try {
+            byte[] jpeg = getCachedJpeg(width, height, stamp);
+            if (jpeg == null) {
+                return null;
+            }
+            String key = width + "x" + height;
+            ShadowPair pair = shadowPairCache.get(key);
+            if (pair == null) {
+                creatingShadowReader = true;
+                try {
+                    ImageReader reader = ImageReader.newInstance(width, height, ImageFormat.JPEG, 2);
+                    ImageWriter writer = ImageWriter.newInstance(reader.getSurface(), 2);
+                    pair = new ShadowPair(reader, writer);
+                } finally {
+                    creatingShadowReader = false;
+                }
+                shadowPairCache.put(key, pair);
+            }
+            Image input = pair.writer.dequeueInputImage();
+            if (input == null) {
+                return null;
+            }
+            ByteBuffer buf = input.getPlanes()[0].getBuffer();
+            if (buf.capacity() < jpeg.length) {
+                try {
+                    input.close();
+                } catch (Throwable ignored) {
+                }
+                return null;
+            }
+            buf.clear();
+            buf.put(jpeg);
+            buf.position(0);
+            pair.writer.queueInputImage(input);
+            return pair.reader.acquireLatestImage();
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + " [shadow-reader] " + t);
+            return null;
         }
     }
 
@@ -2468,6 +2710,15 @@ public class HookMain implements IXposedHookLoadPackage {
     //以下代码来源：https://blog.csdn.net/jacke121/article/details/73888732
     private Bitmap getBMP(String name) {
         try {
+            if (perAppDirPath != null) {
+                File perAppFile = new File(perAppDirPath, name);
+                if (perAppFile.exists() && (isPrivateDirMode() || canReadFile(perAppFile))) {
+                    Bitmap bitmap = BitmapFactory.decodeFile(perAppFile.getAbsolutePath());
+                    if (bitmap != null) {
+                        return bitmap;
+                    }
+                }
+            }
             File local = new File(videoPath, name);
             if (local.exists() && (isPrivateDirMode() || targetCanReadPublic)) {
                 Bitmap bitmap = BitmapFactory.decodeFile(local.getAbsolutePath());

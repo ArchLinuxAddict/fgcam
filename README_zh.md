@@ -28,7 +28,10 @@
 - 用 `1000.bmp` 替换 JPEG/YUV 拍照回调
 - 应用内提供 **选择替换视频** / **选择替换照片** 按钮，自动把所选媒体复制到 `DCIM/Camera1` 并命名为正确文件名，无需手动管理文件
 - 可选择相机预览显示的内容：替换视频（`virtual.mp4`，默认）或替换照片（`1000.bmp`），对应开关“相机预览显示替换照片”（`preview_image.jpg`）
-- 支持 Camera2 拍照与 CameraX / 需要真实 JPEG 流的 HAL：替换图片直接写入应用真实 ImageReader 缓冲区
+- 支持 Camera2 拍照与 CameraX / 需要真实 JPEG 流的 HAL：替换图片直接写入应用真实 ImageReader 缓冲区，真实 JPEG 缓冲区过小时回退到 FHE 风格的影子 ImageReader
+- **Intent 相机模拟**（FHE 第 1 层）：通过 `ACTION_IMAGE_CAPTURE` 调用系统相机的应用会直接收到 `1000.bmp`（写入 `EXTRA_OUTPUT` 或作为缩略图返回），不再打开真实相机；可用 `no_intent_mock.jpg` 关闭
+- **单应用覆盖**：放在目标应用自己的 `Android/data/<包名>/files/Camera1/` 中的媒体与标记文件优先；**复制素材到其他应用的私有目录**按钮会同时同步媒体与开关状态
+- 配置界面显示所选视频/照片的分辨率与大小，提供**移除已选视频和照片**按钮，并在开关变化时自动同步到最后选择的应用
 - 配置界面开关：播放视频声音、强制每个应用使用私有目录、关闭提示消息
 - 适配分区存储 / 新版 Android：公共目录不可读时自动回退到目标应用的私有目录
 - 只读、防路径穿越的媒体 ContentProvider（`com.fgcam.files`），供没有直接存储权限的目标应用读取
@@ -87,6 +90,7 @@ FG Cam 配置界面有两个按钮：
 | `no-silent.jpg` | 播放替换视频的声音（默认静音）。 |
 | `private_dir.jpg` | 强制每个应用使用私有目录 `Android/data/<包名>/files/Camera1/`（可为各应用分配不同视频）。 |
 | `no_toast.jpg` | 关闭模块提示消息。 |
+| `no_intent_mock.jpg` | 关闭 `ACTION_IMAGE_CAPTURE` 相机 Intent 模拟（让系统相机正常打开）。 |
 | `disable.jpg` | 临时关闭模块。 |
 | `force_show.jpg` | 每次强制显示目录重定向提示（默认每个应用只显示一次）。 |
 | `has_shown` | 模块写入私有目录的内部标记，表示已显示过重定向提示。 |

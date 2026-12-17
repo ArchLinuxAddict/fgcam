@@ -32,4 +32,7 @@
     <string name="copy_to_app_failed">无法打开 %1$s</string>
     <string name="copy_to_app_no_apps">未找到可启动的应用</string>
     <string name="switch6">相机预览显示替换照片（preview_image.jpg）</string>
+    <string name="clear_media">移除已选视频和照片</string>
+    <string name="clear_media_confirm">要从 DCIM/Camera1 删除 virtual.mp4 和 1000.bmp 吗？</string>
+    <string name="media_cleared">已移除所选素材</string>
 </resources>

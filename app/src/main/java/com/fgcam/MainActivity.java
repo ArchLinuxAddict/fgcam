@@ -5,14 +5,17 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.database.Cursor;
+import android.graphics.BitmapFactory;
 import android.graphics.Insets;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.media.MediaMetadataRetriever;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.OpenableColumns;
@@ -63,6 +66,7 @@ public class MainActivity extends Activity {
     private Button pickVideoButton;
     private Button pickPhotoButton;
     private Button copyToAppButton;
+    private Button clearMediaButton;
     private TextView videoStatusView;
     private TextView photoStatusView;
     private boolean permissionDialogShown = false;
@@ -96,6 +100,7 @@ public class MainActivity extends Activity {
         pickVideoButton = findViewById(R.id.pick_video);
         pickPhotoButton = findViewById(R.id.pick_photo);
         copyToAppButton = findViewById(R.id.copy_to_app);
+        clearMediaButton = findViewById(R.id.clear_media);
         videoStatusView = findViewById(R.id.video_status);
         photoStatusView = findViewById(R.id.photo_status);
 
@@ -105,6 +110,7 @@ public class MainActivity extends Activity {
         pickVideoButton.setOnClickListener(v -> pickMedia(REQUEST_PICK_VIDEO, "video/*"));
         pickPhotoButton.setOnClickListener(v -> pickMedia(REQUEST_PICK_PHOTO, "image/*"));
         copyToAppButton.setOnClickListener(v -> pickTargetApp());
+        clearMediaButton.setOnClickListener(v -> confirmClearMedia());
 
         bindSwitch(playSoundSwitch, "no-silent.jpg");
         bindSwitch(forcePrivateDirSwitch, "private_dir.jpg");
@@ -217,12 +223,7 @@ public class MainActivity extends Activity {
             Toast.makeText(this, getString(R.string.copy_to_app_failed, label), Toast.LENGTH_LONG).show();
             return;
         }
-        String[] markers = {"no-silent.jpg", "private_dir.jpg", "no_toast.jpg",
-                "preview_image.jpg", "disable.jpg", "force_show.jpg"};
-        Map<String, Boolean> markerState = new java.util.LinkedHashMap<>();
-        for (String marker : markers) {
-            markerState.put(marker, controlFile(marker).exists());
-        }
+        Map<String, Boolean> markerState = currentMarkerState();
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
         launch.putExtra("com.fgcam.push", true);
         if (hasVideo) {
@@ -235,9 +236,7 @@ public class MainActivity extends Activity {
             grantUriPermission(packageName, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
             launch.putExtra("com.fgcam.push.photo", uri.toString());
         }
-        for (Map.Entry<String, Boolean> entry : markerState.entrySet()) {
-            launch.putExtra("com.fgcam.push.marker." + entry.getKey(), entry.getValue());
-        }
+        putMarkerExtras(launch, markerState);
         try {
             Intent push = new Intent("com.fgcam.action.PUSH_MEDIA");
             push.setPackage(packageName);
@@ -250,11 +249,13 @@ public class MainActivity extends Activity {
                 push.putExtra("com.fgcam.push.photo",
                         "content://" + FgcamProvider.AUTHORITY + "/" + PHOTO_NAME);
             }
-            for (Map.Entry<String, Boolean> entry : markerState.entrySet()) {
-                push.putExtra("com.fgcam.push.marker." + entry.getKey(), entry.getValue());
-            }
+            putMarkerExtras(push, markerState);
             sendBroadcast(push);
             startActivity(launch);
+            getSharedPreferences("fgcam", MODE_PRIVATE).edit()
+                    .putString("last_target_package", packageName)
+                    .putString("last_target_label", label)
+                    .apply();
             Toast.makeText(this, getString(R.string.copy_to_app_done, label), Toast.LENGTH_LONG).show();
         } catch (Throwable t) {
             Log.e(TAG, "Could not launch " + packageName, t);
@@ -437,6 +438,7 @@ public class MainActivity extends Activity {
                 Toast.makeText(this, R.string.permission_lack_warn, Toast.LENGTH_SHORT).show();
             }
             syncStateWithFiles();
+            syncMarkersToLastTarget();
         });
     }
 
@@ -537,7 +539,107 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void updateMediaStatus(TextView view, String fileName, int statusFormat, boolean granted) {
+    private static final String[] MARKER_FILES = {"no-silent.jpg", "private_dir.jpg", "no_toast.jpg",
+            "preview_image.jpg", "disable.jpg", "force_show.jpg"};
+
+    private Map<String, Boolean> currentMarkerState() {
+        Map<String, Boolean> state = new java.util.LinkedHashMap<>();
+        for (String marker : MARKER_FILES) {
+            state.put(marker, controlFile(marker).exists());
+        }
+        return state;
+    }
+
+    private static void putMarkerExtras(Intent intent, Map<String, Boolean> markerState) {
+        for (Map.Entry<String, Boolean> entry : markerState.entrySet()) {
+            intent.putExtra("com.fgcam.push.marker." + entry.getKey(), entry.getValue());
+        }
+    }
+
+    /** Push current switch states to the last selected app without bringing it to the front. */
+    private void syncMarkersToLastTarget() {
+        SharedPreferences prefs = getSharedPreferences("fgcam", MODE_PRIVATE);
+        String packageName = prefs.getString("last_target_package", null);
+        if (packageName == null) {
+            return;
+        }
+        try {
+            Intent push = new Intent("com.fgcam.action.PUSH_MEDIA");
+            push.setPackage(packageName);
+            push.putExtra("com.fgcam.push", true);
+            putMarkerExtras(push, currentMarkerState());
+            sendBroadcast(push);
+        } catch (Throwable t) {
+            Log.w(TAG, "Marker sync failed", t);
+        }
+    }
+
+    private void confirmClearMedia() {
+        if (busy) {
+            return;
+        }
+        if (!hasPermission()) {
+            requestPermission();
+            syncStateWithFiles();
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.clear_media)
+                .setMessage(R.string.clear_media_confirm)
+                .setNegativeButton(R.string.negative, null)
+                .setPositiveButton(R.string.positive, (dialog, which) -> clearSelectedMedia())
+                .show();
+    }
+
+    private void clearSelectedMedia() {
+        boolean removed = false;
+        for (String name : new String[]{VIDEO_NAME, PHOTO_NAME}) {
+            File file = controlFile(name);
+            if (file.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                file.delete();
+                removed = true;
+            }
+        }
+        if (removed) {
+            Toast.makeText(this, R.string.media_cleared, Toast.LENGTH_SHORT).show();
+        }
+        syncStateWithFiles();
+    }
+
+    private static String probeImageResolution(File file) {
+        try {
+            BitmapFactory.Options options = new BitmapFactory.Options();
+            options.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(file.getAbsolutePath(), options);
+            if (options.outWidth > 0 && options.outHeight > 0) {
+                return options.outWidth + "\u00d7" + options.outHeight;
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private static String probeVideoResolution(File file) {
+        MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+        try {
+            retriever.setDataSource(file.getAbsolutePath());
+            String width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH);
+            String height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT);
+            if (width != null && height != null) {
+                return width + "\u00d7" + height;
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            try {
+                retriever.release();
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
+    }
+
+    private void updateMediaStatus(final TextView view, final String fileName, final int statusFormat, boolean granted) {
         if (view == null) {
             return;
         }
@@ -545,9 +647,30 @@ public class MainActivity extends Activity {
             view.setText(R.string.config_none);
             return;
         }
-        File file = controlFile(fileName);
+        final File file = controlFile(fileName);
         if (file.isFile() && file.length() > 0) {
-            view.setText(getString(statusFormat, fileName, formatSize(file.length())));
+            final long length = file.length();
+            final long lastModified = file.lastModified();
+            final String sizeText = formatSize(length);
+            view.setText(getString(statusFormat, fileName, sizeText));
+            ioExecutor.execute(() -> {
+                String resolution = fileName.equals(VIDEO_NAME)
+                        ? probeVideoResolution(file) : probeImageResolution(file);
+                if (resolution == null) {
+                    return;
+                }
+                final String info = sizeText + " \u00b7 " + resolution;
+                mainHandler.post(() -> {
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+                    File current = controlFile(fileName);
+                    if (current.isFile() && current.length() == length
+                            && current.lastModified() == lastModified) {
+                        view.setText(getString(statusFormat, fileName, info));
+                    }
+                });
+            });
         } else {
             view.setText(R.string.media_missing);
         }
