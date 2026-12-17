@@ -28,8 +28,8 @@ Not every camera app can be hooked. The stock system camera and apps using nativ
 - Replaces JPEG/YUV photo callbacks with `1000.bmp`
 - In-app **Select replacement video** / **Select replacement photo** pickers copy your chosen media into `DCIM/Camera1` with correct names, no manual file management needed
 - Choose what the camera preview shows: the replacement video (`virtual.mp4`, default) or the replacement photo (`1000.bmp`), via the **Show the replacement photo in the camera preview** switch (`preview_image.jpg`)
-- Camera2 still capture works with CameraX and HALs that require real JPEG streams: replacement images are written in place into the app's real ImageReader buffers, with an FHE-style shadow ImageReader fallback when the real JPEG buffer is too small
-- **Intent camera mock** (FHE Layer 1): apps that launch the system camera with `ACTION_IMAGE_CAPTURE` receive `1000.bmp` (written to `EXTRA_OUTPUT` or returned as thumbnail) instead of opening a real camera; disable with `no_intent_mock.jpg`
+- Camera2 still capture works with CameraX and HALs that require real JPEG streams: replacement images are written in place into the app's real ImageReader buffers, with a shadow ImageReader fallback when the real JPEG buffer is too small
+- **Intent camera mock**: apps that launch the system camera with `ACTION_IMAGE_CAPTURE` receive `1000.bmp` (written to `EXTRA_OUTPUT` or returned as thumbnail) instead of opening a real camera; disable with `no_intent_mock.jpg`
 - **Per-app overrides**: media and marker files placed in the target app's own `Android/data/<package>/files/Camera1/` take precedence; the **Copy media to another app's private folder** button syncs both media and switch states
 - Configuration screen shows selected video/photo resolution and size, has **Remove selected video and photo**, and auto-syncs switch changes to the last chosen app
 - Configuration screen with switches for video audio, per-app private directory and toast messages
@@ -126,9 +126,9 @@ FG Cam is an Xposed module: when enabled it runs **inside the process of the app
 
 ## Verified testing
 
-- **Samsung Galaxy A17 (SM-A176B, Android 17/unrooted, LSPatch)**: module embedded with `lspatch.jar`, legacy module loaded (`VectorLegacyBridge`), Camera1 preview showed the virtual video frame and picture capture returned the replacement image.
-- **Samsung Galaxy S23 FE (SM-S711B, Android 15, rooted + Vector)**: module enabled and scoped in Vector, Camera1 preview and picture replacement verified; Camera2 session hooks compile and are wired for Camera2 apps.
-- Modernization checks: `assembleDebug`, `assembleRelease` (R8), `lintDebug` (0 errors/warnings), `testDebugUnitTest` all pass; FG Cam screen verified on the unrooted A17 including media picker copy and switch marker files.
+- **Unrooted Android 17 phone (LSPatch)**: module embedded with `lspatch.jar`, legacy module loaded; Camera1/Camera2 preview replacement and photo capture verified, including the preview-image switch and pushing media/settings into the app's private folder.
+- **Rooted Android 15 phone (Vector)**: module enabled and scoped; Camera1/Camera2 preview and photo capture verified, including still capture on a CameraX-based camera app.
+- Build checks: `assembleDebug`, `assembleRelease` (R8), `lintDebug` (0 errors), `testDebugUnitTest` all pass.
 
 ## Limitations
 

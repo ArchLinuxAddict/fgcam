@@ -28,8 +28,8 @@
 - 用 `1000.bmp` 替換 JPEG/YUV 拍照回呼
 - 應用程式內提供 **選擇替換影片** / **選擇替換照片** 按鈕，自動將所選媒體複製到 `DCIM/Camera1` 並命名為正確檔案名稱
 - 可選擇相機預覽顯示的內容：替換影片（`virtual.mp4`，預設）或替換照片（`1000.bmp`），對應開關「相機預覽顯示替換照片」（`preview_image.jpg`）
-- 支援 Camera2 拍照與 CameraX / 需要真實 JPEG 流的 HAL：替換圖片直接寫入應用程式真實 ImageReader 緩衝區，真實 JPEG 緩衝區過小時回退到 FHE 風格的影子 ImageReader
-- **Intent 相機模擬**（FHE 第 1 層）：透過 `ACTION_IMAGE_CAPTURE` 呼叫系統相機的應用程式會直接收到 `1000.bmp`（寫入 `EXTRA_OUTPUT` 或作為縮圖回傳），不再開啟真實相機；可用 `no_intent_mock.jpg` 關閉
+- 支援 Camera2 拍照與 CameraX / 需要真實 JPEG 流的 HAL：替換圖片直接寫入應用程式真實 ImageReader 緩衝區，真實 JPEG 緩衝區過小時回退到影子 ImageReader
+- **Intent 相機模擬**：透過 `ACTION_IMAGE_CAPTURE` 呼叫系統相機的應用程式會直接收到 `1000.bmp`（寫入 `EXTRA_OUTPUT` 或作為縮圖回傳），不再開啟真實相機；可用 `no_intent_mock.jpg` 關閉
 - **單一應用程式覆寫**：放在目標應用程式自己的 `Android/data/<套件名稱>/files/Camera1/` 中的媒體與標記檔案優先
 - 設定介面顯示所選影片/照片的解析度與大小，提供**移除已選影片與照片**按鈕
 - 設定介面開關：播放影片聲音、強制每個應用程式使用私有目錄、關閉提示訊息
@@ -124,9 +124,9 @@ FG Cam 是 Xposed 模組：啟用後會**執行在你指定作用域的應用程
 
 ## 已驗證測試
 
-- **三星 Galaxy A17（SM-A176B，Android 17，未 Root，LSPatch）**：Camera1 預覽顯示虛擬影片畫面，拍照回傳替換圖片。
-- **三星 Galaxy S23 FE（SM-S711B，Android 15，已 Root + Vector）**：Camera1 預覽與拍照替換驗證通過。
-- `assembleDebug`、`assembleRelease`（R8）、`lintDebug`（0 錯誤/警告）、`testDebugUnitTest` 全部通過。
+- **未 Root 的 Android 17 手機（LSPatch）**：Camera1/Camera2 預覽替換與拍照驗證通過。
+- **已 Root 的 Android 15 手機（Vector）**：Camera1/Camera2 預覽與拍照驗證通過，包括 CameraX 相機應用程式的拍照。
+- `assembleDebug`、`assembleRelease`（R8）、`lintDebug`（0 錯誤）、`testDebugUnitTest` 全部通過。
 
 ## 限制
 

@@ -528,7 +528,7 @@ public class HookMain implements IXposedHookLoadPackage {
     }
 
     /**
-     * FHE Layer 1 equivalent: intercept ACTION_IMAGE_CAPTURE launches and deliver 1000.bmp as
+     * Intent camera mock: intercept ACTION_IMAGE_CAPTURE launches and deliver 1000.bmp as
      * the captured photo without opening the system camera app.
      */
     private boolean handleIntentCameraMock(android.app.Activity activity, Object[] args) {
@@ -1703,10 +1703,10 @@ public class HookMain implements IXposedHookLoadPackage {
     }
 
     /**
-     * Ported from the Frida Hook Engine approach: keep the real Image returned by the camera
+     * In-place buffer injection: keep the real Image returned by the camera
      * (so HAL state, buffer ownership and getters stay valid) and overwrite its plane buffers
      * with the replacement JPEG/YUV data. When the real JPEG buffer is too small for any
-     * quality level, fall back to an FHE-style shadow ImageWriter/ImageReader image.
+     * quality level, fall back to a shadow ImageWriter/ImageReader image.
      *
      * @return the Image to hand back to the app (the real image, a shadow image, or null to
      * let the caller fall back to the synthetic image)
@@ -1746,7 +1746,7 @@ public class HookMain implements IXposedHookLoadPackage {
                         buf.put(zeros, 0, chunk);
                         left -= chunk;
                     }
-                    // 8-byte trailer with the payload size (same layout as the Frida Hook Engine).
+                    // 8-byte trailer with the payload size.
                     buf.position(capacity - 8);
                     buf.order(java.nio.ByteOrder.LITTLE_ENDIAN);
                     buf.putShort((short) 0x00FF);
@@ -1848,7 +1848,7 @@ public class HookMain implements IXposedHookLoadPackage {
     }
 
     /**
-     * FHE-style shadow path: when the app's real JPEG ImageReader buffer is too small for the
+     * Shadow path: when the app's real JPEG ImageReader buffer is too small for the
      * mock JPEG, write it into a shadow ImageReader/ImageWriter of the same size and return
      * that image instead (the real image is closed by the caller).
      */

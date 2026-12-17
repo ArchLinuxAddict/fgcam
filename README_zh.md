@@ -28,8 +28,8 @@
 - 用 `1000.bmp` 替换 JPEG/YUV 拍照回调
 - 应用内提供 **选择替换视频** / **选择替换照片** 按钮，自动把所选媒体复制到 `DCIM/Camera1` 并命名为正确文件名，无需手动管理文件
 - 可选择相机预览显示的内容：替换视频（`virtual.mp4`，默认）或替换照片（`1000.bmp`），对应开关“相机预览显示替换照片”（`preview_image.jpg`）
-- 支持 Camera2 拍照与 CameraX / 需要真实 JPEG 流的 HAL：替换图片直接写入应用真实 ImageReader 缓冲区，真实 JPEG 缓冲区过小时回退到 FHE 风格的影子 ImageReader
-- **Intent 相机模拟**（FHE 第 1 层）：通过 `ACTION_IMAGE_CAPTURE` 调用系统相机的应用会直接收到 `1000.bmp`（写入 `EXTRA_OUTPUT` 或作为缩略图返回），不再打开真实相机；可用 `no_intent_mock.jpg` 关闭
+- 支持 Camera2 拍照与 CameraX / 需要真实 JPEG 流的 HAL：替换图片直接写入应用真实 ImageReader 缓冲区，真实 JPEG 缓冲区过小时回退到影子 ImageReader
+- **Intent 相机模拟**：通过 `ACTION_IMAGE_CAPTURE` 调用系统相机的应用会直接收到 `1000.bmp`（写入 `EXTRA_OUTPUT` 或作为缩略图返回），不再打开真实相机；可用 `no_intent_mock.jpg` 关闭
 - **单应用覆盖**：放在目标应用自己的 `Android/data/<包名>/files/Camera1/` 中的媒体与标记文件优先；**复制素材到其他应用的私有目录**按钮会同时同步媒体与开关状态
 - 配置界面显示所选视频/照片的分辨率与大小，提供**移除已选视频和照片**按钮，并在开关变化时自动同步到最后选择的应用
 - 配置界面开关：播放视频声音、强制每个应用使用私有目录、关闭提示消息
@@ -126,9 +126,9 @@ FG Cam 是 Xposed 模块：启用后会**运行在你指定作用域的应用进
 
 ## 已验证测试
 
-- **三星 Galaxy A17（SM-A176B，Android 17，未 Root，LSPatch）**：用 `lspatch.jar` 嵌入模块，旧版 Xposed 模块加载成功（`VectorLegacyBridge`），Camera1 预览显示虚拟视频帧，拍照返回替换图片。
-- **三星 Galaxy S23 FE（SM-S711B，Android 15，已 Root + Vector）**：在 Vector 中启用并限定作用域，Camera1 预览与拍照替换验证通过；Camera2 会话 Hook 已编译并接入。
-- 现代化检查：`assembleDebug`、`assembleRelease`（R8）、`lintDebug`（0 错误/警告）、`testDebugUnitTest` 全部通过；未 Root 的 A17 上验证了 FG Cam 界面、媒体选择器复制与开关标记文件。
+- **未 Root 的 Android 17 手机（LSPatch）**：用 `lspatch.jar` 嵌入模块，旧版 Xposed 模块加载成功；Camera1/Camera2 预览替换与拍照验证通过，包括预览图片开关与把媒体/设置推送到应用私有目录。
+- **已 Root 的 Android 15 手机（Vector）**：启用并限定作用域；Camera1/Camera2 预览与拍照验证通过，包括 CameraX 相机应用的拍照。
+- 构建检查：`assembleDebug`、`assembleRelease`（R8）、`lintDebug`（0 错误）、`testDebugUnitTest` 全部通过。
 
 ## 限制
 
