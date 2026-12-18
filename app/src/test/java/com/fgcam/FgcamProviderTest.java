@@ -29,6 +29,19 @@ public class FgcamProviderTest {
     }
 
     @Test
+    public void validatesPackageNamesForProfiles() {
+        assertTrue(FgcamProvider.isSafePackage("com.example.app"));
+        assertTrue(FgcamProvider.isSafePackage("io.github.some_user.app"));
+        assertFalse(FgcamProvider.isSafePackage(null));
+        assertFalse(FgcamProvider.isSafePackage(""));
+        assertFalse(FgcamProvider.isSafePackage("."));
+        assertFalse(FgcamProvider.isSafePackage(".."));
+        assertFalse(FgcamProvider.isSafePackage("com/evil"));
+        assertFalse(FgcamProvider.isSafePackage("com\\evil"));
+        assertFalse(FgcamProvider.isSafePackage("com evil"));
+    }
+
+    @Test
     public void rejectsOverlongNames() {
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < 129; i++) {

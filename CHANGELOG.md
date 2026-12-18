@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.0
+- GL video preview renderer (MediaPlayer -> SurfaceTexture -> OpenGL ES): centre-crop "fill" mode for camera previews (`preview_crop.jpg`) and front-camera video mirror when `mirror_front.jpg` is active; falls back to the regular MediaPlayer path otherwise
+- In-app preview screen now uses the same GL renderer and reflects the crop-to-fill setting
+- Per-app media profiles: per-app settings can pick a dedicated video and/or photo for a single app (stored as `profile/<package>/<video|photo>` in the read-only provider and pushed with the chosen app's URI grants); clearing private overrides also removes the local per-app profiles
+- Release automation: `scripts/release.sh` builds, signs, tags and publishes a GitHub release with the APK + SHA-256
+- Help dialog copy command now uses the installed version automatically
+- New unit tests for GL quad geometry and profile package validation
+
 ## 1.4
 - Modern Material 3-style UI rework: card layout, setup status checklist, media cards with thumbnails, segmented Video/Photo preview control, settings rows with subtitles, icon buttons, version label, dark/dynamic-friendly palette
 - In-app full-screen media preview (video loop / image viewer) when tapping a media thumbnail

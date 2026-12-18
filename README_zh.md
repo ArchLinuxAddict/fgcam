@@ -32,7 +32,9 @@
 - **Intent 相机模拟**：通过 `ACTION_IMAGE_CAPTURE` 调用系统相机的应用会直接收到 `1000.bmp`（写入 `EXTRA_OUTPUT` 或作为缩略图返回），不再打开真实相机；可用 `no_intent_mock.jpg` 关闭
 - **单应用覆盖**：放在目标应用自己的 `Android/data/<包名>/files/Camera1/` 中的媒体与标记文件优先；**复制素材到其他应用的私有目录**按钮会同时同步媒体与开关状态
 - 现代卡片式配置界面：设置状态清单、素材缩略图、应用内视频/照片预览、分辨率与宽高比提示、**移除已选视频和照片**、**单应用设置**、**备份/恢复**（zip）、帮助/LSPatch 指南与诊断；开关变化时自动同步到最后选择的应用
-- 前置摄像头镜像选项（`mirror_front.jpg`）：前置摄像头时镜像注入的照片/YUV 与图片预览
+- 前置摄像头镜像选项（`mirror_front.jpg`）：前置摄像头时镜像注入的照片/YUV、图片预览与（GL 渲染）视频预览
+- GL 视频预览渲染器（`MediaPlayer -> SurfaceTexture -> GLES`），支持居中裁剪填满（`preview_crop.jpg`），应用内预览使用同一渲染器
+- 单应用素材配置：在单应用设置中为单个应用选择专属视频和/或照片
 - 配置界面开关：播放视频声音、强制每个应用使用私有目录、关闭提示消息
 - 适配分区存储 / 新版 Android：公共目录不可读时自动回退到目标应用的私有目录
 - 只读、防路径穿越的媒体 ContentProvider（`com.fgcam.files`），供没有直接存储权限的目标应用读取
@@ -92,7 +94,8 @@ FG Cam 配置界面有两个按钮：
 | `private_dir.jpg` | 强制每个应用使用私有目录 `Android/data/<包名>/files/Camera1/`（可为各应用分配不同视频）。 |
 | `no_toast.jpg` | 关闭模块提示消息。 |
 | `no_intent_mock.jpg` | 关闭 `ACTION_IMAGE_CAPTURE` 相机 Intent 模拟（让系统相机正常打开）。 |
-| `mirror_front.jpg` | 前置摄像头时镜像注入的照片/YUV 与图片预览。 |
+| `mirror_front.jpg` | 前置摄像头时镜像注入的照片/YUV、图片预览与（GL）视频预览。 |
+| `preview_crop.jpg` | 居中裁剪预览视频以填满画面（使用 GL 渲染器）。 |
 | `disable.jpg` | 临时关闭模块。 |
 | `force_show.jpg` | 每次强制显示目录重定向提示（默认每个应用只显示一次）。 |
 | `has_shown` | 模块写入私有目录的内部标记，表示已显示过重定向提示。 |

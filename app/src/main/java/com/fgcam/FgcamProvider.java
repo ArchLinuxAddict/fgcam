@@ -45,6 +45,46 @@ public class FgcamProvider extends ContentProvider {
                 && context.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
     }
 
+    static File profileDir(Context context) {
+        if (context == null || context.getExternalFilesDir(null) == null) {
+            return null;
+        }
+        return new File(context.getExternalFilesDir(null), "profiles");
+    }
+
+    static boolean isSafePackage(String name) {
+        if (name == null || name.isEmpty() || name.length() > 128 || name.equals(".") || name.equals("..")) {
+            return false;
+        }
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            boolean ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+                    || (c >= '0' && c <= '9') || c == '.' || c == '_';
+            if (!ok) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Resolves {@code content://authority/profile/<package>/<video|photo>} to an app-private profile file. */
+    private File resolveProfileFile(Uri uri) {
+        java.util.List<String> segments = uri.getPathSegments();
+        if (segments == null || segments.size() != 3 || !"profile".equals(segments.get(0))) {
+            return null;
+        }
+        String pkg = segments.get(1);
+        String kind = segments.get(2);
+        if (!isSafePackage(pkg) || !("video".equals(kind) || "photo".equals(kind))) {
+            return null;
+        }
+        File dir = profileDir(getContext());
+        if (dir == null) {
+            return null;
+        }
+        return new File(dir, pkg + "-" + kind);
+    }
+
     /** Only plain file names inside Camera1 are addressable. */
     static boolean isSafeName(String name) {
         return name != null
@@ -69,6 +109,11 @@ public class FgcamProvider extends ContentProvider {
 
     @Override
     public String getType(Uri uri) {
+        File profile = resolveProfileFile(uri);
+        if (profile != null) {
+            String segments = uri.getLastPathSegment();
+            return "video".equals(segments) ? "video/mp4" : "image/jpeg";
+        }
         String name = uri.getLastPathSegment();
         if (name == null) {
             return null;
@@ -101,6 +146,13 @@ public class FgcamProvider extends ContentProvider {
     public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
         if (mode != null && !mode.equals("r")) {
             throw new FileNotFoundException("FG Cam provider is read-only");
+        }
+        File profile = resolveProfileFile(uri);
+        if (profile != null) {
+            if (!profile.isFile()) {
+                throw new FileNotFoundException("Profile not found");
+            }
+            return ParcelFileDescriptor.open(profile, ParcelFileDescriptor.MODE_READ_ONLY);
         }
         if (!canAccessStorage()) {
             throw new FileNotFoundException("No storage access");

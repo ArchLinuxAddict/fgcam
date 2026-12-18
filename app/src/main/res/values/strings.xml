@@ -65,7 +65,7 @@
     <string name="per_app_clear_failed">Could not clear overrides</string>
     <string name="help_title">Help &amp; LSPatch guide</string>
     <string name="help_lspatch_title">Patch with LSPatch</string>
-    <string name="help_lspatch_body">Embed FG Cam into the target app:\n\njava -jar lspatch.jar -m FGCam-1.4.apk -f target.apk -o patched\n\nInstall the patched APK, then in FG Cam choose media and switches and tap “Copy media &amp; settings to app”.</string>
+    <string name="help_lspatch_body">Embed FG Cam into the target app:\n\njava -jar lspatch.jar -m FGCam-&lt;version&gt;.apk -f target.apk -o patched\n\nInstall the patched APK, then in FG Cam choose media and switches and tap “Copy media &amp; settings to app”.</string>
     <string name="help_copy">Copy command</string>
     <string name="help_copied">Copied to clipboard</string>
     <string name="backup_title">Backup / restore</string>
@@ -95,4 +95,9 @@
     <string name="status_none">None</string>
     <string name="switch7">Mirror front camera photos (mirror_front.jpg)</string>
     <string name="switch7_sub">Mirror injected photos/YUV and image preview (video preview is not mirrored)</string>
+    <string name="switch8">Crop preview video to fill the screen (preview_crop.jpg)</string>
+    <string name="switch8_sub">Uses GL rendering; crops instead of letterboxing (also enables front-camera video mirror)</string>
+    <string name="choose_video_for_app">Choose video for this app</string>
+    <string name="choose_photo_for_app">Choose photo for this app</string>
+    <string name="profile_saved">Per-app media saved</string>
 </resources>

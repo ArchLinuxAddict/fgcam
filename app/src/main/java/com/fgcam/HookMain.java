@@ -183,6 +183,10 @@ public class HookMain implements IXposedHookLoadPackage {
     private ImageSurfaceRenderer c1TextureImageRenderer;
     private ImageSurfaceRenderer c2PreviewImageRenderer;
     private ImageSurfaceRenderer c2PreviewImageRenderer2;
+    private VideoSurfaceRenderer c1HolderVideoRenderer;
+    private VideoSurfaceRenderer c1TextureVideoRenderer;
+    private VideoSurfaceRenderer c2VideoRenderer;
+    private VideoSurfaceRenderer c2VideoRenderer2;
     private static final class FakeImageData {
         final int width, height, format;
         final Image.Plane[] planes;
@@ -742,6 +746,35 @@ public class HookMain implements IXposedHookLoadPackage {
         }
     }
 
+    private boolean useGlVideoPreview() {
+        return isFrontMirrorActive() || hasConfig("preview_crop.jpg");
+    }
+
+    private VideoSurfaceRenderer startVideoRenderer(Surface surface, VideoSource source, boolean playSound) {
+        try {
+            if (surface == null || !surface.isValid() || source == null) {
+                return null;
+            }
+            VideoSurfaceRenderer renderer = new VideoSurfaceRenderer(surface, source.path, source.uri,
+                    getAppContext(), isFrontMirrorActive(), hasConfig("preview_crop.jpg"), playSound);
+            renderer.start();
+            logOnce("video-gl-start", TAG + " [video-gl] renderer started");
+            return renderer;
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + " [video-gl] " + t);
+            return null;
+        }
+    }
+
+    private static void stopVideoRenderer(VideoSurfaceRenderer renderer) {
+        if (renderer != null) {
+            try {
+                renderer.stop();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
     private byte[] imagePreviewFrame() {
         if (previewWidth <= 0 || previewHeight <= 0) {
             return null;
@@ -1096,12 +1129,16 @@ public class HookMain implements IXposedHookLoadPackage {
                     c1HolderPlayer = null;
                     stopImageRenderer(c1HolderImageRenderer);
                     c1HolderImageRenderer = null;
+                    stopVideoRenderer(c1HolderVideoRenderer);
+                    c1HolderVideoRenderer = null;
                     Surface holderSurface = c1PreviewHolder.getSurface();
                     if (holderSurface == null || !holderSurface.isValid()) {
                         return;
                     }
                     if (imagePreview) {
                         c1HolderImageRenderer = startImageRenderer(holderSurface);
+                    } else if (useGlVideoPreview()) {
+                        c1HolderVideoRenderer = startVideoRenderer(holderSurface, source, playSound);
                     } else {
                         c1HolderPlayer = new MediaPlayer();
                         c1HolderPlayer.setSurface(holderSurface);
@@ -1140,8 +1177,12 @@ public class HookMain implements IXposedHookLoadPackage {
                     c1MediaPlayer = null;
                     stopImageRenderer(c1TextureImageRenderer);
                     c1TextureImageRenderer = null;
+                    stopVideoRenderer(c1TextureVideoRenderer);
+                    c1TextureVideoRenderer = null;
                     if (imagePreview) {
                         c1TextureImageRenderer = startImageRenderer(mSurface);
+                    } else if (useGlVideoPreview()) {
+                        c1TextureVideoRenderer = startVideoRenderer(mSurface, source, playSound);
                     } else {
                         c1MediaPlayer = new MediaPlayer();
                         c1MediaPlayer.setSurface(mSurface);
@@ -2120,7 +2161,7 @@ public class HookMain implements IXposedHookLoadPackage {
             if (intent.getBooleanExtra(EXTRA_PUSH_CLEAR, false)) {
                 boolean cleared = false;
                 String[] clearNames = {"virtual.mp4", "1000.bmp", "no-silent.jpg", "private_dir.jpg",
-                        "no_toast.jpg", "preview_image.jpg", "mirror_front.jpg", "disable.jpg", "force_show.jpg", "has_shown"};
+                        "no_toast.jpg", "preview_image.jpg", "preview_crop.jpg", "mirror_front.jpg", "disable.jpg", "force_show.jpg", "has_shown"};
                 for (String n : clearNames) {
                     File f = new File(cameraDir, n);
                     if (f.exists()) {
@@ -2140,7 +2181,7 @@ public class HookMain implements IXposedHookLoadPackage {
             any |= copyUriToFile(ctx, intent.getStringExtra(EXTRA_PUSH_PHOTO), new File(cameraDir, "1000.bmp"));
             boolean markersChanged = false;
             String[] markers = {"no-silent.jpg", "private_dir.jpg", "no_toast.jpg",
-                    "preview_image.jpg", "mirror_front.jpg", "disable.jpg", "force_show.jpg"};
+                    "preview_image.jpg", "preview_crop.jpg", "mirror_front.jpg", "disable.jpg", "force_show.jpg"};
             for (String marker : markers) {
                 String key = "com.fgcam.push.marker." + marker;
                 if (!intent.hasExtra(key)) {
@@ -2296,8 +2337,12 @@ public class HookMain implements IXposedHookLoadPackage {
             c2PreviewPlayer = null;
             stopImageRenderer(c2PreviewImageRenderer);
             c2PreviewImageRenderer = null;
+            stopVideoRenderer(c2VideoRenderer);
+            c2VideoRenderer = null;
             if (imagePreview) {
                 c2PreviewImageRenderer = startImageRenderer(c2PreviewSurface);
+            } else if (useGlVideoPreview()) {
+                c2VideoRenderer = startVideoRenderer(c2PreviewSurface, source, playSound);
             } else {
                 c2PreviewPlayer = new MediaPlayer();
                 c2PreviewPlayer.setSurface(c2PreviewSurface);
@@ -2326,8 +2371,12 @@ public class HookMain implements IXposedHookLoadPackage {
             c2PreviewPlayer2 = null;
             stopImageRenderer(c2PreviewImageRenderer2);
             c2PreviewImageRenderer2 = null;
+            stopVideoRenderer(c2VideoRenderer2);
+            c2VideoRenderer2 = null;
             if (imagePreview) {
                 c2PreviewImageRenderer2 = startImageRenderer(c2PreviewSurface2);
+            } else if (useGlVideoPreview()) {
+                c2VideoRenderer2 = startVideoRenderer(c2PreviewSurface2, source, playSound);
             } else {
                 c2PreviewPlayer2 = new MediaPlayer();
                 c2PreviewPlayer2.setSurface(c2PreviewSurface2);
@@ -2395,6 +2444,10 @@ public class HookMain implements IXposedHookLoadPackage {
                 c2PreviewImageRenderer = null;
                 stopImageRenderer(c2PreviewImageRenderer2);
                 c2PreviewImageRenderer2 = null;
+                stopVideoRenderer(c2VideoRenderer);
+                c2VideoRenderer = null;
+                stopVideoRenderer(c2VideoRenderer2);
+                c2VideoRenderer2 = null;
                 stopDecoder(c2ReaderDecoder1);
                 c2ReaderDecoder1 = null;
                 stopDecoder(c2ReaderDecoder);

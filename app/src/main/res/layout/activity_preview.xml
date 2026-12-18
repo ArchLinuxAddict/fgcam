@@ -14,11 +14,10 @@
         android:scaleType="fitCenter"
         android:visibility="gone" />
 
-    <VideoView
+    <SurfaceView
         android:id="@+id/preview_video"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:layout_gravity="center"
         android:visibility="gone" />
 
     <TextView

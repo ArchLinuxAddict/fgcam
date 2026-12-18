@@ -67,17 +67,17 @@ public class MainActivity extends Activity {
     private static final int REQUEST_PICK_PHOTO = 11;
     private static final int REQUEST_EXPORT_BACKUP = 20;
     private static final int REQUEST_IMPORT_BACKUP = 21;
+    private static final int REQUEST_PROFILE_VIDEO = 30;
+    private static final int REQUEST_PROFILE_PHOTO = 31;
     private static final String VIDEO_NAME = "virtual.mp4";
     private static final String PHOTO_NAME = "1000.bmp";
     private static final String PREVIEW_MARKER = "preview_image.jpg";
     private static final int COPY_BUFFER_SIZE = 64 * 1024;
-    private static final String LSPATCH_COMMAND =
-            "java -jar lspatch.jar -m FGCam-1.4.apk -f target.apk -o patched";
     private static final String[] MARKER_FILES = {"no-silent.jpg", "private_dir.jpg", "no_toast.jpg",
-            "preview_image.jpg", "mirror_front.jpg", "disable.jpg", "force_show.jpg"};
+            "preview_image.jpg", "preview_crop.jpg", "mirror_front.jpg", "disable.jpg", "force_show.jpg"};
     private static final String[] BACKUP_FILES = {"virtual.mp4", "1000.bmp", "no-silent.jpg",
-            "private_dir.jpg", "no_toast.jpg", "preview_image.jpg", "mirror_front.jpg", "no_intent_mock.jpg",
-            "disable.jpg", "force_show.jpg"};
+            "private_dir.jpg", "no_toast.jpg", "preview_image.jpg", "preview_crop.jpg", "mirror_front.jpg",
+            "no_intent_mock.jpg", "disable.jpg", "force_show.jpg"};
 
     private TextView versionView;
     private ImageView permissionIcon;
@@ -102,6 +102,7 @@ public class MainActivity extends Activity {
     private Switch forcePrivateDirSwitch;
     private Switch disableToastSwitch;
     private Switch mirrorFrontSwitch;
+    private Switch cropPreviewSwitch;
     private View configSection;
     private TextView configHintView;
     private Button grantAccessButton;
@@ -117,6 +118,8 @@ public class MainActivity extends Activity {
     private ImageButton deletePhotoButton;
     private boolean permissionDialogShown = false;
     private boolean busy = false;
+    private String pendingProfilePackage;
+    private String pendingProfileLabel;
     private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
@@ -163,6 +166,7 @@ public class MainActivity extends Activity {
         forcePrivateDirSwitch = findViewById(R.id.switch4);
         disableToastSwitch = findViewById(R.id.switch5);
         mirrorFrontSwitch = findViewById(R.id.switch7);
+        cropPreviewSwitch = findViewById(R.id.switch8);
         configSection = findViewById(R.id.config_section);
         configHintView = findViewById(R.id.config_hint);
         grantAccessButton = findViewById(R.id.grant_access);
@@ -199,8 +203,13 @@ public class MainActivity extends Activity {
         bindSwitch(forcePrivateDirSwitch, "private_dir.jpg");
         bindSwitch(disableToastSwitch, "no_toast.jpg");
         bindSwitch(mirrorFrontSwitch, "mirror_front.jpg");
+        bindSwitch(cropPreviewSwitch, "preview_crop.jpg");
 
         syncStateWithFiles();
+    }
+
+    private String lspatchCommand() {
+        return "java -jar lspatch.jar -m FGCam-" + versionName() + ".apk -f target.apk -o patched";
     }
 
     private String versionName() {
@@ -256,6 +265,10 @@ public class MainActivity extends Activity {
             writeBackup(data.getData());
         } else if (requestCode == REQUEST_IMPORT_BACKUP) {
             importBackup(data.getData());
+        } else if (requestCode == REQUEST_PROFILE_VIDEO) {
+            onProfilePicked(data.getData(), "video");
+        } else if (requestCode == REQUEST_PROFILE_PHOTO) {
+            onProfilePicked(data.getData(), "photo");
         }
     }
 
@@ -580,6 +593,7 @@ public class MainActivity extends Activity {
         setSwitchSilently(forcePrivateDirSwitch, controlFile("private_dir.jpg").exists());
         setSwitchSilently(disableToastSwitch, controlFile("no_toast.jpg").exists());
         setSwitchSilently(mirrorFrontSwitch, controlFile("mirror_front.jpg").exists());
+        setSwitchSilently(cropPreviewSwitch, controlFile("preview_crop.jpg").exists());
 
         updateStatusRow(permissionIcon, permissionState, R.string.status_permission,
                 granted, granted ? R.string.status_ok : R.string.status_missing);
@@ -889,12 +903,26 @@ public class MainActivity extends Activity {
     }
 
     private void copyMediaToApp(String packageName, String label) {
+        pushToApp(packageName, label, false);
+    }
+
+    private void pushToApp(String packageName, String label, boolean preferProfiles) {
         if (busy) {
             return;
         }
-        boolean hasVideo = controlFile(VIDEO_NAME).isFile();
-        boolean hasPhoto = controlFile(PHOTO_NAME).isFile();
-        if (!hasVideo && !hasPhoto) {
+        Uri videoUri = null;
+        Uri photoUri = null;
+        if (preferProfiles && profileExists(packageName, "video")) {
+            videoUri = profileUri(packageName, "video");
+        } else if (controlFile(VIDEO_NAME).isFile()) {
+            videoUri = Uri.parse("content://" + FgcamProvider.AUTHORITY + "/" + VIDEO_NAME);
+        }
+        if (preferProfiles && profileExists(packageName, "photo")) {
+            photoUri = profileUri(packageName, "photo");
+        } else if (controlFile(PHOTO_NAME).isFile()) {
+            photoUri = Uri.parse("content://" + FgcamProvider.AUTHORITY + "/" + PHOTO_NAME);
+        }
+        if (videoUri == null && photoUri == null) {
             Toast.makeText(this, R.string.copy_to_app_none, Toast.LENGTH_SHORT).show();
             return;
         }
@@ -906,28 +934,24 @@ public class MainActivity extends Activity {
         Map<String, Boolean> markerState = currentMarkerState();
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
         launch.putExtra("com.fgcam.push", true);
-        if (hasVideo) {
-            Uri uri = Uri.parse("content://" + FgcamProvider.AUTHORITY + "/" + VIDEO_NAME);
-            grantUriPermission(packageName, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            launch.putExtra("com.fgcam.push.video", uri.toString());
+        if (videoUri != null) {
+            grantUriPermission(packageName, videoUri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            launch.putExtra("com.fgcam.push.video", videoUri.toString());
         }
-        if (hasPhoto) {
-            Uri uri = Uri.parse("content://" + FgcamProvider.AUTHORITY + "/" + PHOTO_NAME);
-            grantUriPermission(packageName, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            launch.putExtra("com.fgcam.push.photo", uri.toString());
+        if (photoUri != null) {
+            grantUriPermission(packageName, photoUri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            launch.putExtra("com.fgcam.push.photo", photoUri.toString());
         }
         putMarkerExtras(launch, markerState);
         try {
             Intent push = new Intent("com.fgcam.action.PUSH_MEDIA");
             push.setPackage(packageName);
             push.putExtra("com.fgcam.push", true);
-            if (hasVideo) {
-                push.putExtra("com.fgcam.push.video",
-                        "content://" + FgcamProvider.AUTHORITY + "/" + VIDEO_NAME);
+            if (videoUri != null) {
+                push.putExtra("com.fgcam.push.video", videoUri.toString());
             }
-            if (hasPhoto) {
-                push.putExtra("com.fgcam.push.photo",
-                        "content://" + FgcamProvider.AUTHORITY + "/" + PHOTO_NAME);
+            if (photoUri != null) {
+                push.putExtra("com.fgcam.push.photo", photoUri.toString());
             }
             putMarkerExtras(push, markerState);
             sendBroadcast(push);
@@ -974,16 +998,99 @@ public class MainActivity extends Activity {
     private void showAppActions(final String packageName, final String label) {
         String path = new File(Environment.getExternalStorageDirectory(),
                 "Android/data/" + packageName + "/files/Camera1").getAbsolutePath();
+        boolean hasProfile = profileExists(packageName, "video") || profileExists(packageName, "photo");
+        String[] items = {
+                getString(R.string.per_app_sync),
+                getString(R.string.choose_video_for_app),
+                getString(R.string.choose_photo_for_app),
+                getString(R.string.per_app_clear)
+        };
+        String title = label + "\n" + path
+                + (hasProfile ? "\n" + getString(R.string.profile_saved) : "");
         new AlertDialog.Builder(this)
-                .setTitle(label)
-                .setMessage(getString(R.string.per_app_hint) + "\n\n" + path)
-                .setPositiveButton(R.string.per_app_sync, (dialog, which) -> copyMediaToApp(packageName, label))
-                .setNeutralButton(R.string.per_app_clear, (dialog, which) -> clearAppOverrides(packageName))
+                .setTitle(title)
+                .setItems(items, (dialog, which) -> {
+                    if (which == 0) {
+                        pushToApp(packageName, label, true);
+                    } else if (which == 1) {
+                        pickProfileMedia(packageName, label, REQUEST_PROFILE_VIDEO, "video/*");
+                    } else if (which == 2) {
+                        pickProfileMedia(packageName, label, REQUEST_PROFILE_PHOTO, "image/*");
+                    } else {
+                        clearAppOverrides(packageName);
+                    }
+                })
                 .setNegativeButton(R.string.negative, null)
                 .show();
     }
 
+    private boolean profileExists(String packageName, String kind) {
+        File dir = FgcamProvider.profileDir(this);
+        return dir != null && new File(dir, packageName + "-" + kind).isFile();
+    }
+
+    private Uri profileUri(String packageName, String kind) {
+        return Uri.parse("content://" + FgcamProvider.AUTHORITY + "/profile/" + packageName + "/" + kind);
+    }
+
+    private void pickProfileMedia(final String packageName, final String label, int requestCode, String mimeType) {
+        if (busy) {
+            return;
+        }
+        if (!hasPermission()) {
+            requestPermission();
+            syncStateWithFiles();
+            return;
+        }
+        pendingProfilePackage = packageName;
+        pendingProfileLabel = label;
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType(mimeType);
+        try {
+            startActivityForResult(intent, requestCode);
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, R.string.picker_unavailable, Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void onProfilePicked(final Uri uri, final String kind) {
+        final String packageName = pendingProfilePackage;
+        final String label = pendingProfileLabel;
+        if (packageName == null || packageName.isEmpty()) {
+            return;
+        }
+        File dir = FgcamProvider.profileDir(this);
+        if (dir == null || (!dir.isDirectory() && !dir.mkdirs())) {
+            Toast.makeText(this, R.string.copy_failed, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        setBusy(true);
+        ioExecutor.execute(() -> {
+            boolean ok = copyToCameraDir(uri, dir, packageName + "-" + kind);
+            mainHandler.post(() -> {
+                setBusy(false);
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                if (ok) {
+                    Toast.makeText(this, R.string.profile_saved, Toast.LENGTH_SHORT).show();
+                    pushToApp(packageName, label, true);
+                } else {
+                    Toast.makeText(this, R.string.copy_failed, Toast.LENGTH_SHORT).show();
+                }
+            });
+        });
+    }
+
     private void clearAppOverrides(String packageName) {
+        File dir = FgcamProvider.profileDir(this);
+        if (dir != null) {
+            //noinspection ResultOfMethodCallIgnored
+            new File(dir, packageName + "-video").delete();
+            //noinspection ResultOfMethodCallIgnored
+            new File(dir, packageName + "-photo").delete();
+        }
         try {
             Intent push = new Intent("com.fgcam.action.PUSH_MEDIA");
             push.setPackage(packageName);
@@ -1066,7 +1173,7 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this)
                 .setTitle(R.string.help_title)
                 .setMessage(message)
-                .setPositiveButton(R.string.help_copy, (dialog, which) -> copyToClipboard(LSPATCH_COMMAND))
+                .setPositiveButton(R.string.help_copy, (dialog, which) -> copyToClipboard(lspatchCommand()))
                 .setNegativeButton(R.string.cd_close, null)
                 .show();
     }

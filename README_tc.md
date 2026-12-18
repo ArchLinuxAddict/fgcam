@@ -32,7 +32,9 @@
 - **Intent 相機模擬**：透過 `ACTION_IMAGE_CAPTURE` 呼叫系統相機的應用程式會直接收到 `1000.bmp`（寫入 `EXTRA_OUTPUT` 或作為縮圖回傳），不再開啟真實相機；可用 `no_intent_mock.jpg` 關閉
 - **單一應用程式覆寫**：放在目標應用程式自己的 `Android/data/<套件名稱>/files/Camera1/` 中的媒體與標記檔案優先
 - 現代卡片式設定介面：設定狀態清單、素材縮圖、應用程式內影片/照片預覽、解析度與長寬比提示、**移除已選影片與照片**、**單一應用程式設定**、**備份/還原**（zip）、說明/LSPatch 指南與診斷
-- 前置相機鏡像選項（`mirror_front.jpg`）：前置相機時鏡像注入的照片/YUV 與圖片預覽
+- 前置相機鏡像選項（`mirror_front.jpg`）：前置相機時鏡像注入的照片/YUV、圖片預覽與（GL 渲染）影片預覽
+- GL 影片預覽渲染器（`MediaPlayer -> SurfaceTexture -> GLES`），支援置中裁切填滿（`preview_crop.jpg`）
+- 單一應用程式素材設定：可為單一應用程式選擇專屬影片與照片
 - 設定介面開關：播放影片聲音、強制每個應用程式使用私有目錄、關閉提示訊息
 - 適配分區儲存 / 新版 Android：公用目錄不可讀取時自動回退到目標應用程式的私有目錄
 - 唯讀、防路徑穿越的媒體 ContentProvider（`com.fgcam.files`）
@@ -90,7 +92,8 @@ Toast 會跟隨系統語言（預設英文，系統為中文時顯示中文）�
 | `private_dir.jpg` | 強制每個應用程式使用私有目錄 `Android/data/<套件名稱>/files/Camera1/`。 |
 | `no_toast.jpg` | 關閉模組提示訊息。 |
 | `no_intent_mock.jpg` | 關閉 `ACTION_IMAGE_CAPTURE` 相機 Intent 模擬（讓系統相機正常開啟）。 |
-| `mirror_front.jpg` | 前置相機時鏡像注入的照片/YUV 與圖片預覽。 |
+| `mirror_front.jpg` | 前置相機時鏡像注入的照片/YUV、圖片預覽與（GL）影片預覽。 |
+| `preview_crop.jpg` | 置中裁切預覽影片以填滿畫面（使用 GL 渲染器）。 |
 | `disable.jpg` | 暫時關閉模組。 |
 | `force_show.jpg` | 每次強制顯示目錄重定向提示（預設每個應用程式只顯示一次）。 |
 | `has_shown` | 模組寫入私有目錄的內部標記，表示已顯示過重定向提示。 |

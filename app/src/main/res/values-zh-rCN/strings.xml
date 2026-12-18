@@ -65,7 +65,7 @@
     <string name="per_app_clear_failed">无法清除覆盖</string>
     <string name="help_title">帮助与 LSPatch 指南</string>
     <string name="help_lspatch_title">使用 LSPatch 打补丁</string>
-    <string name="help_lspatch_body">将 FG Cam 嵌入目标应用：\n\njava -jar lspatch.jar -m FGCam-1.4.apk -f target.apk -o patched\n\n安装打补丁后的 APK，然后在 FG Cam 中选择素材和开关并点击“复制素材和设置到应用”。</string>
+    <string name="help_lspatch_body">将 FG Cam 嵌入目标应用：\n\njava -jar lspatch.jar -m FGCam-&lt;version&gt;.apk -f target.apk -o patched\n\n安装打补丁后的 APK，然后在 FG Cam 中选择素材和开关并点击“复制素材和设置到应用”。</string>
     <string name="help_copy">复制命令</string>
     <string name="help_copied">已复制到剪贴板</string>
     <string name="backup_title">备份 / 恢复</string>
@@ -95,4 +95,9 @@
     <string name="status_none">无</string>
     <string name="switch7">前置摄像头照片镜像（mirror_front.jpg）</string>
     <string name="switch7_sub">镜像注入的照片/YUV 与图片预览（视频预览不镜像）</string>
+    <string name="switch8">裁剪预览视频以填满屏幕（preview_crop.jpg）</string>
+    <string name="switch8_sub">使用 GL 渲染；裁剪而非黑边（同时启用前置摄像头视频镜像）</string>
+    <string name="choose_video_for_app">为此应用选择视频</string>
+    <string name="choose_photo_for_app">为此应用选择照片</string>
+    <string name="profile_saved">已保存单应用素材</string>
 </resources>

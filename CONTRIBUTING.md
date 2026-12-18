@@ -27,6 +27,7 @@ export JAVA_HOME=/usr/lib/jvm/java-17-openjdk
 - Keep `lintDebug` at zero errors.
 - Add unit tests for pure helpers.
 - Release builds are signed locally through `~/.fgcam/keystore.properties`; never commit keys or passwords.
+- Publishing: `scripts/release.sh <notes.md>` builds, runs lint/tests, pushes the commit/tag and creates the GitHub release with the signed APK and SHA-256.
 - Write commit messages that describe the change without naming third-party apps.
 
 ## Pull requests
